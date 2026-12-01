@@ -1,4 +1,4 @@
-FROM ghcr.io/hassio-addons/base:21.1.0
+FROM ghcr.io/hassio-addons/base:21.1.1
 
 # Set S6 verbosity level
 ENV S6_VERBOSITY="1"
