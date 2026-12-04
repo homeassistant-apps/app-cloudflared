@@ -60,7 +60,8 @@ Trust Dashboard and provide the token to the app.
 1. Create a Cloudflare Tunnel in the Cloudflare Teams dashboard following
    [this how-to][app-remote-tunnel]
 1. Set `tunnel_token` app option to your [tunnel token][create-remote-managed-tunnel]
-   (all other configuration will be ignored)
+   (routing is managed in Cloudflare; [`run_parameters`](#option-run_parameters)
+   can still be configured in the app)
 1. Start the app, check the logs to confirm everything went as
    expected
 1. Access your Home Assistant via the remote URL without port e.g.
@@ -71,8 +72,9 @@ configuration changes should be made in the Cloudflare Teams dashboard.
 
 ## Configuration
 
-**These configuration options only apply to the local tunnel setup**. More
-advanced config can be achieved using the remote tunnel setup.
+Routing options below apply to the local tunnel setup. For remotely managed
+tunnels, configure routing in Cloudflare. The `run_parameters` option also
+applies to remotely managed tunnels.
 
 - [`external_hostname`](#option-external_hostname)
 - [`additional_hosts`](#option-additional_hosts)
@@ -240,6 +242,7 @@ Valid parameters to add are:
 - --​​edge-bind-address
 - --edge-ip-version
 - --grace-period
+- --label
 - --logfile
 - --loglevel
 - --pidfile
@@ -248,6 +251,10 @@ Valid parameters to add are:
 - --retries
 - --tag
 - --ha-connections
+
+Use `--label` to give this connector a recognizable name in Cloudflare. This is
+useful when multiple connectors run the same tunnel. The label does not change
+the tunnel name or the app's internal hostname.
 
 **Note**: _These parameters are added to the by default present parameters
 "no-autoupdate", "metrics" and "loglevel". Additionally, for a locally managed
@@ -261,6 +268,7 @@ as root. This path can be accessed, for example, via the VS-code app via
 
 ```yaml
 run_parameters:
+  - "--label=cloudflared-homeassistant"
   - "--region=us"
   - "--protocol=http2"
   - "--loglevel=debug"
