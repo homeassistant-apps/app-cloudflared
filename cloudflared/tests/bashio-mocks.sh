@@ -41,7 +41,11 @@ bashio::config() {
 }
 
 bashio::app.config() {
-    printf '%s' "${TEST_APP_CONFIG:-{}}"
+    if [[ -n "${TEST_APP_CONFIG:-}" ]]; then
+        printf '%s' "${TEST_APP_CONFIG}"
+    else
+        printf '{}'
+    fi
 }
 
 bashio::var.is_empty() {
@@ -69,7 +73,11 @@ bashio::fs.file_exists() {
 }
 
 bashio::jq() {
-    if [[ $# -gt 0 ]]; then
-        printf '%s' "${1}"
+    local data="$1"
+    local filter="${2:-.}"
+    if [[ -f "${data}" ]]; then
+        jq -rc "${@:3}" "${filter}" "${data}"
+    else
+        jq -rc "${@:3}" "${filter}" <<<"${data}"
     fi
 }
