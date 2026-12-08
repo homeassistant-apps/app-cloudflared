@@ -167,6 +167,8 @@ jobs:
         uses: docker/build-push-action@v7.4.0
         with:
           push: false
+          load: true
+          tags: local/cloudflared:test
           context: ${{ needs.information.outputs.target }}
           file: ${{ needs.information.outputs.target }}/Dockerfile
           cache-from: type=gha,scope=${{ needs.information.outputs.slug }}-${{ matrix.architecture }}
@@ -181,3 +183,9 @@ jobs:
             BUILD_REF=${{ github.sha }}
             BUILD_REPOSITORY=${{ github.repository }}
             BUILD_VERSION=edge
+      - name: Test startup logging with Bashio
+        run: |
+          docker run --rm --entrypoint bash \
+            -v "$PWD:/work:ro" -w /work \
+            local/cloudflared:test \
+            ./cloudflared/tests/test_startup_logging.sh
