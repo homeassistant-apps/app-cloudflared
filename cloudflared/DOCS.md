@@ -301,6 +301,12 @@ more severe level, e.g., `debug` also shows `info` messages. By default,
 the `log_level` is set to `info`, which is the recommended setting unless
 you are troubleshooting.
 
+Configuration reads omit Bashio's debug and trace payload dumps, even at
+`log_level: trace`, to keep tunnel tokens and internal service configuration
+out of startup logs. App trace messages and configuration-read errors remain
+available. This does not redact output from the Cloudflared binary itself;
+review logs before sharing them, especially when using `--loglevel=debug`.
+
 ## Home Assistant configuration
 
 ### HTTP server

@@ -7,6 +7,9 @@
 # given hostname(s)
 # ==============================================================================
 
+# shellcheck source=cloudflared/rootfs/usr/lib/cloudflared-config.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../../../usr/lib/cloudflared-config.sh"
+
 # ------------------------------------------------------------------------------
 # Helper: Executes a command with exponential backoff retry logic
 # ------------------------------------------------------------------------------
@@ -41,17 +44,17 @@ validateConfigAndSetVars() {
 
     # Check for minimum configuration options
     if
-        bashio::config.is_empty 'external_hostname' &&
-            bashio::config.is_empty 'additional_hosts' &&
-            bashio::config.is_empty 'catch_all_service' &&
-            bashio::config.is_empty 'nginx_proxy_manager'
+        withSafeConfig bashio::config.is_empty 'external_hostname' &&
+            withSafeConfig bashio::config.is_empty 'additional_hosts' &&
+            withSafeConfig bashio::config.is_empty 'catch_all_service' &&
+            withSafeConfig bashio::config.is_empty 'nginx_proxy_manager'
     then
         bashio::exit.nok "Cannot run without tunnel_token, external_hostname, additional_hosts, catch_all_service or nginx_proxy_manager. Please set at least one of these app options."
     fi
 
     # Set and validate 'external_hostname'
-    if bashio::config.has_value 'external_hostname'; then
-        external_hostname="$(bashio::config 'external_hostname')"
+    if withSafeConfig bashio::config.has_value 'external_hostname'; then
+        external_hostname="$(withSafeConfig bashio::config 'external_hostname')"
         if ! [[ ${external_hostname} =~ ${validHostnameRegex} ]]; then
             bashio::exit.nok "'${external_hostname}' is not a valid hostname. Please make sure not to include the protocol (e.g. 'https://') nor the port (e.g. ':8123') and only use lowercase characters in the 'external_hostname'."
         fi
@@ -61,9 +64,9 @@ validateConfigAndSetVars() {
     bashio::log.debug "external_hostname: ${external_hostname}"
 
     # Set and validate 'additional_hosts'
-    if bashio::config.has_value 'additional_hosts'; then
+    if withSafeConfig bashio::config.has_value 'additional_hosts'; then
         local additional_hosts_json
-        if ! additional_hosts_json=$(jq -c '.additional_hosts[]' <<<"$(bashio::app.config)"); then
+        if ! additional_hosts_json=$(jq -c '.additional_hosts[]' <<<"$(withSafeConfig bashio::app.config)"); then
             bashio::exit.nok "Unable to read configured additional_hosts."
         fi
         additional_hosts=()
@@ -78,17 +81,17 @@ validateConfigAndSetVars() {
             bashio::log.debug "Checking configured additional host..."
             hostname=$(jq -r '.hostname' <<<"${additional_host}")
             service=$(jq -r '.service' <<<"${additional_host}")
-            if bashio::var.is_empty "${hostname}" && bashio::var.is_empty "${service}"; then
+            if [[ -z "${hostname}" && -z "${service}" ]]; then
                 bashio::exit.nok "'hostname' and 'service' in 'additional_hosts' are empty, please enter a valid String"
             fi
-            if bashio::var.is_empty "${hostname}"; then
-                bashio::exit.nok "'hostname' in 'additional_hosts' for service ${service} is empty, please enter a valid String"
+            if [[ -z "${hostname}" ]]; then
+                bashio::exit.nok "'hostname' in 'additional_hosts' is empty, please enter a valid String"
             fi
             # Check if hostname of 'additional_host' includes a valid hostname
             if ! [[ ${hostname} =~ ${validHostnameRegex} ]]; then
                 bashio::exit.nok "'${hostname}' in 'additional_hosts' is not a valid hostname. Please make sure not to include the protocol (e.g. 'https://') nor the port (e.g. ':8123') and only use lowercase characters in the 'hostname'."
             fi
-            if bashio::var.is_empty "${service}"; then
+            if [[ -z "${service}" ]]; then
                 bashio::exit.nok "'service' in 'additional_hosts' for hostname ${hostname} is empty, please enter a valid String"
             fi
         done
@@ -97,12 +100,12 @@ validateConfigAndSetVars() {
     fi
 
     # Check if 'catch_all_service' is included in config with an empty String
-    if bashio::config.exists 'catch_all_service' && bashio::config.is_empty 'catch_all_service'; then
+    if withSafeConfig bashio::config.exists 'catch_all_service' && withSafeConfig bashio::config.is_empty 'catch_all_service'; then
         bashio::exit.nok "'catch_all_service' is defined as an empty String. Please remove 'catch_all_service' from the configuration or enter a valid String"
     fi
 
     # Check if 'catch_all_service' and 'nginx_proxy_manager' are both included in config.
-    if bashio::config.has_value 'catch_all_service' && bashio::config.true 'nginx_proxy_manager'; then
+    if withSafeConfig bashio::config.has_value 'catch_all_service' && withSafeConfig bashio::config.true 'nginx_proxy_manager'; then
         bashio::exit.nok "The config includes 'nginx_proxy_manager' and 'catch_all_service'. Please delete one of them since they are mutually exclusive"
     fi
 
@@ -202,8 +205,8 @@ validateConfigAndSetVars() {
     ha_url="${ha_protocol}://homeassistant:${ha_port}"
     bashio::log.debug "ha_url: ${ha_url}"
 
-    if bashio::config.has_value 'tunnel_name'; then
-        tunnel_name="$(bashio::config 'tunnel_name')"
+    if withSafeConfig bashio::config.has_value 'tunnel_name'; then
+        tunnel_name="$(withSafeConfig bashio::config 'tunnel_name')"
     else
         tunnel_name="homeassistant"
     fi
@@ -372,7 +375,7 @@ createConfig() {
     config=$(jq -rc ".\"credentials-file\" += \"${data_path}/tunnel.json\"" <<<"${config}")
 
     # Add Service for Home Assistant if 'external_hostname' is set
-    if bashio::config.has_value 'external_hostname'; then
+    if withSafeConfig bashio::config.has_value 'external_hostname'; then
         config=$(jq -rc ".\"ingress\" += [{\"hostname\": \"${external_hostname}\", \"service\": \"${ha_url}\"}]" <<<"${config}")
     fi
 
@@ -392,18 +395,18 @@ createConfig() {
     done
 
     # Check if NGINX Proxy Manager is used to finalize configuration
-    if bashio::config.true 'nginx_proxy_manager'; then
+    if withSafeConfig bashio::config.true 'nginx_proxy_manager'; then
 
         bashio::log.warning "Running with Nginxproxymanager support, make sure the app is installed and running."
         config=$(jq -rc ".\"ingress\" += [{\"service\": \"http://a0d7b954-nginxproxymanager:80\"}]" <<<"${config}")
     else
 
         # Check if catch all service is defined
-        if bashio::config.has_value 'catch_all_service'; then
+        if withSafeConfig bashio::config.has_value 'catch_all_service'; then
 
             bashio::log.info "Runing with Catch all Service"
             # Setting catch all service to defined URL
-            config=$(jq -rc ".\"ingress\" += [{\"service\": \"$(bashio::config 'catch_all_service')\"}]" <<<"${config}")
+            config=$(jq -rc --arg service "$(withSafeConfig bashio::config 'catch_all_service')" '.ingress += [{service: $service}]' <<<"${config}")
         else
             # Finalize config without NPM support and catch all service, sending all other requests to HTTP:404
             config=$(jq -rc ".\"ingress\" += [{\"service\": \"http_status:404\"}]" <<<"${config}")
@@ -461,18 +464,18 @@ setCloudflaredLogLevel() {
     CLOUDFLARED_LOG="info"
 
     # Check if user wishes to change log severity
-    if bashio::config.has_value 'run_parameters'; then
+    if withSafeConfig bashio::config.has_value 'run_parameters'; then
         bashio::log.trace "bashio::config.has_value 'run_parameters'"
-        for run_parameter in $(bashio::config 'run_parameters'); do
-            bashio::log.trace "Checking run_parameter: ${run_parameter}"
+        for run_parameter in $(withSafeConfig bashio::config 'run_parameters'); do
+            bashio::log.trace "Checking configured run parameter."
             if [[ $run_parameter == --loglevel=* ]]; then
                 CLOUDFLARED_LOG=${run_parameter#*=}
-                bashio::log.trace "Setting CLOUDFLARED_LOG to: ${run_parameter#*=}"
+                bashio::log.trace "Setting Cloudflared log level from run parameters."
             fi
         done
     fi
 
-    bashio::log.debug "Cloudflared log level set to \"${CLOUDFLARED_LOG}\""
+    bashio::log.debug "Cloudflared log level configured."
 
 }
 
@@ -491,7 +494,7 @@ main() {
     fi
 
     # Run service with tunnel token without creating config
-    if bashio::config.has_value 'tunnel_token'; then
+    if withSafeConfig bashio::config.has_value 'tunnel_token'; then
         bashio::log.info "Using Cloudflare Remote Management Tunnel"
         bashio::log.info "All app configuration options except tunnel_token will be ignored."
         bashio::exit.ok

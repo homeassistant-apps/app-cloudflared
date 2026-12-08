@@ -28,6 +28,22 @@ bash ./cloudflared/tests/test_config_and_set_vars.sh
 
 The suite uses local fixtures; it does not need a running Home Assistant instance.
 
+Startup logging integration tests run in a fresh app container with its real
+Bashio library. They replace network calls with synthetic responses and check
+both tunnel modes and configuration-read failures at info, debug, and trace.
+They also check launch arguments and validate generated ingress with Cloudflared.
+For example, on an arm64 host:
+
+```shell
+docker build --platform linux/arm64 --build-arg BUILD_ARCH=aarch64 \
+  --load -t local/cloudflared:test cloudflared
+docker run --rm --entrypoint bash -v "$PWD:/work:ro" -w /work \
+  local/cloudflared:test ./cloudflared/tests/test_startup_logging.sh
+```
+
+On amd64, use `--platform linux/amd64 --build-arg BUILD_ARCH=amd64`.
+CI runs the integration tests in both architecture images.
+
 ## Pull request process
 
 1. Search our repository for open or closed [pull requests][prs] that relates
