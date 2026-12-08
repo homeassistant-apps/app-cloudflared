@@ -237,6 +237,9 @@ You can add additional run parameters to the cloudflared daemon using this
 parameter. Check the [Cloudflare documentation][cloudflare-run_parameter]
 for all available parameters and their explanation.
 
+Each list item is passed as one argument without shell splitting or wildcard
+expansion. For example, `"--label=home assistant"` remains a single argument.
+
 Valid parameters to add are:
 
 - --​​edge-bind-address
