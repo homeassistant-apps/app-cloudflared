@@ -3,8 +3,9 @@
 
 declare -Ag TEST_CONFIG
 TEST_CONFIG=()
+declare -ag TEST_LOG_MESSAGES=()
 
-bashio::log.trace() { :; }
+bashio::log.trace() { TEST_LOG_MESSAGES+=("$*"); }
 bashio::log.info() { :; }
 bashio::log.debug() { :; }
 bashio::log.notice() { :; }
@@ -75,6 +76,7 @@ bashio::fs.file_exists() {
 bashio::jq() {
     local data="$1"
     local filter="${2:-.}"
+    bashio::log.trace "${FUNCNAME[0]}" "$@"
     if [[ -f "${data}" ]]; then
         jq -rc "${@:3}" "${filter}" "${data}"
     else

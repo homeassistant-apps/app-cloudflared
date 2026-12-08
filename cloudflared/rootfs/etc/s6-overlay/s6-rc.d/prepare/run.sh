@@ -62,16 +62,22 @@ validateConfigAndSetVars() {
 
     # Set and validate 'additional_hosts'
     if bashio::config.has_value 'additional_hosts'; then
-        additional_hosts=$(bashio::jq "$(bashio::app.config)" ".additional_hosts[]")
-        readarray -t additional_hosts <<<"${additional_hosts}"
+        local additional_hosts_json
+        if ! additional_hosts_json=$(jq -c '.additional_hosts[]' <<<"$(bashio::app.config)"); then
+            bashio::exit.nok "Unable to read configured additional_hosts."
+        fi
+        additional_hosts=()
+        if [[ -n "${additional_hosts_json}" ]]; then
+            readarray -t additional_hosts <<<"${additional_hosts_json}"
+        fi
 
         local additional_host
         local hostname
         local service
         for additional_host in "${additional_hosts[@]}"; do
-            bashio::log.debug "Checking host ${additional_host}..."
-            hostname=$(bashio::jq "${additional_host}" ".hostname")
-            service=$(bashio::jq "${additional_host}" ".service")
+            bashio::log.debug "Checking configured additional host..."
+            hostname=$(jq -r '.hostname' <<<"${additional_host}")
+            service=$(jq -r '.service' <<<"${additional_host}")
             if bashio::var.is_empty "${hostname}" && bashio::var.is_empty "${service}"; then
                 bashio::exit.nok "'hostname' and 'service' in 'additional_hosts' are empty, please enter a valid String"
             fi
@@ -348,7 +354,7 @@ createTunnel() {
     Visit https://one.dash.cloudflare.com, then click on Networks -> Tunnels"
     fi
 
-    bashio::log.debug "Created new tunnel: $(cat "${data_path}"/tunnel.json)"
+    bashio::log.debug "Created new tunnel credentials."
 
     hasTunnel || bashio::exit.nok "Failed to create tunnel"
 }
@@ -362,12 +368,12 @@ createConfig() {
     bashio::log.info "Creating config file..."
 
     # Add tunnel information
-    config=$(bashio::jq "{\"tunnel\":\"${tunnel_uuid}\"}" ".")
-    config=$(bashio::jq "${config}" ".\"credentials-file\" += \"${data_path}/tunnel.json\"")
+    config=$(jq -rc "." <<<"{\"tunnel\":\"${tunnel_uuid}\"}")
+    config=$(jq -rc ".\"credentials-file\" += \"${data_path}/tunnel.json\"" <<<"${config}")
 
     # Add Service for Home Assistant if 'external_hostname' is set
     if bashio::config.has_value 'external_hostname'; then
-        config=$(bashio::jq "${config}" ".\"ingress\" += [{\"hostname\": \"${external_hostname}\", \"service\": \"${ha_url}\"}]")
+        config=$(jq -rc ".\"ingress\" += [{\"hostname\": \"${external_hostname}\", \"service\": \"${ha_url}\"}]" <<<"${config}")
     fi
 
     # Check for configured additional hosts and add them if existing
@@ -375,21 +381,21 @@ createConfig() {
     local disableChunkedEncoding
     for additional_host in "${additional_hosts[@]}"; do
         # Check for originRequest configuration option: disableChunkedEncoding
-        disableChunkedEncoding=$(bashio::jq "${additional_host}" ". | select(.disableChunkedEncoding != null) | .disableChunkedEncoding ")
+        disableChunkedEncoding=$(jq -r ". | select(.disableChunkedEncoding != null) | .disableChunkedEncoding " <<<"${additional_host}")
         if ! [[ ${disableChunkedEncoding} == "" ]]; then
-            additional_host=$(bashio::jq "${additional_host}" "del(.disableChunkedEncoding)")
-            additional_host=$(bashio::jq "${additional_host}" ".originRequest += {\"disableChunkedEncoding\": ${disableChunkedEncoding}}")
+            additional_host=$(jq -rc "del(.disableChunkedEncoding)" <<<"${additional_host}")
+            additional_host=$(jq -rc ".originRequest += {\"disableChunkedEncoding\": ${disableChunkedEncoding}}" <<<"${additional_host}")
         fi
 
         # Add additional_host config to ingress config
-        config=$(bashio::jq "${config}" ".ingress[.ingress | length ] |= . + ${additional_host}")
+        config=$(jq -rc ".ingress[.ingress | length ] |= . + ${additional_host}" <<<"${config}")
     done
 
     # Check if NGINX Proxy Manager is used to finalize configuration
     if bashio::config.true 'nginx_proxy_manager'; then
 
         bashio::log.warning "Running with Nginxproxymanager support, make sure the app is installed and running."
-        config=$(bashio::jq "${config}" ".\"ingress\" += [{\"service\": \"http://a0d7b954-nginxproxymanager:80\"}]")
+        config=$(jq -rc ".\"ingress\" += [{\"service\": \"http://a0d7b954-nginxproxymanager:80\"}]" <<<"${config}")
     else
 
         # Check if catch all service is defined
@@ -397,27 +403,27 @@ createConfig() {
 
             bashio::log.info "Runing with Catch all Service"
             # Setting catch all service to defined URL
-            config=$(bashio::jq "${config}" ".\"ingress\" += [{\"service\": \"$(bashio::config 'catch_all_service')\"}]")
+            config=$(jq -rc ".\"ingress\" += [{\"service\": \"$(bashio::config 'catch_all_service')\"}]" <<<"${config}")
         else
             # Finalize config without NPM support and catch all service, sending all other requests to HTTP:404
-            config=$(bashio::jq "${config}" ".\"ingress\" += [{\"service\": \"http_status:404\"}]")
+            config=$(jq -rc ".\"ingress\" += [{\"service\": \"http_status:404\"}]" <<<"${config}")
         fi
     fi
 
     # Deactivate TLS verification for all services
-    config=$(bashio::jq "${config}" ".ingress[].originRequest += {\"noTLSVerify\": true}")
+    config=$(jq -rc ".ingress[].originRequest += {\"noTLSVerify\": true}" <<<"${config}")
 
     # Write content of config variable to config file for cloudflared
     local default_config="/tmp/config.json"
-    bashio::jq "${config}" "." >"${default_config}"
+    jq "." <<<"${config}" >"${default_config}"
 
     # Validate config using cloudflared
     bashio::log.info "Validating config file..."
-    bashio::log.debug "Validating created config file: $(bashio::jq "${default_config}" ".")"
+    bashio::log.debug "Validating generated Cloudflare config."
     cloudflared tunnel --config="${default_config}" --loglevel "${CLOUDFLARED_LOG}" ingress validate ||
         bashio::exit.nok "Validation of Config failed, please check the logs above."
 
-    bashio::log.debug "Sucessfully created config file: $(bashio::jq "${default_config}" ".")"
+    bashio::log.debug "Cloudflare config validated."
 }
 
 # ------------------------------------------------------------------------------
@@ -438,7 +444,7 @@ createDNS() {
     local additional_host
     local hostname
     for additional_host in "${additional_hosts[@]}"; do
-        hostname=$(bashio::jq "${additional_host}" ".hostname")
+        hostname=$(jq -r '.hostname' <<<"${additional_host}")
         bashio::log.info "Creating DNS entry ${hostname}..."
         runWithRetry 4 2 "create DNS entry for ${hostname}" \
             cloudflared --origincert="${data_path}/cert.pem" tunnel --loglevel "${CLOUDFLARED_LOG}" route dns -f "${tunnel_uuid}" "${hostname}" ||

@@ -39,5 +39,5 @@ else
 fi
 
 bashio::log.info "Connecting Cloudflare Tunnel..."
-bashio::log.debug "cloudflared tunnel ${options[*]}"
+bashio::log.debug "Starting cloudflared tunnel."
 exec cloudflared tunnel "${options[@]}"
