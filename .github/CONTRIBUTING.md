@@ -16,6 +16,18 @@ the archive, maybe your question was already answered.
 
 Even better: You could submit a pull request with a fix / new feature!
 
+## Running the shell tests
+
+Run the configuration suite from the repository root with Bash 5, `jq`, and
+Mike Farah's `yq` v4 on your path. The default Bash 3.2 on macOS cannot run
+these tests.
+
+```shell
+bash ./cloudflared/tests/test_config_and_set_vars.sh
+```
+
+The suite uses local fixtures; it does not need a running Home Assistant instance.
+
 ## Pull request process
 
 1. Search our repository for open or closed [pull requests][prs] that relates
