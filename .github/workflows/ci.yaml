@@ -97,7 +97,7 @@ jobs:
       - name: 🚀 Run Shellcheck
         uses: ludeeus/action-shellcheck@2.0.0
         env:
-          SHELLCHECK_OPTS: -s bash
+          SHELLCHECK_OPTS: -s bash -x
 
   lint-yamllint:
     name: YAMLLint
