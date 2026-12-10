@@ -58,6 +58,8 @@ for level in info debug trace; do
             expected_log_level="${__BASHIO_LOG_LEVEL}"
 
             if [[ "${mode}" == "failed-read" ]]; then
+                # Called indirectly by Bashio's API helper.
+                # shellcheck disable=SC2329
                 curl() { printf 'SYNTHETIC_FAILED_RESPONSE'; return 1; }
                 if withSafeConfig bashio::app.config >/dev/null; then
                     fail "Configuration read failure was hidden"
@@ -99,6 +101,8 @@ for level in info debug trace; do
                     expected_args+=(--origincert=/data/cert.pem --config=/tmp/config.json run homeassistant)
                 fi
 
+                # Called by the sourced startup script.
+                # shellcheck disable=SC2329
                 exec() { TEST_COMMAND_ARGS=("$@"); }
                 source "${ROOT_DIR}/rootfs/run.sh"
                 [[ ${#TEST_COMMAND_ARGS[@]} -eq ${#expected_args[@]} ]] || fail "Launch argument count changed"

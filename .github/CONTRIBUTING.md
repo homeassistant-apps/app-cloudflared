@@ -44,6 +44,15 @@ docker run --rm --entrypoint bash -v "$PWD:/work:ro" -w /work \
 On amd64, use `--platform linux/amd64 --build-arg BUILD_ARCH=amd64`.
 CI runs the integration tests in both architecture images.
 
+## Running ShellCheck
+
+Run from the repository root using the same per-file checks as CI. The `-x`
+option follows the shared sourced helpers.
+
+```shell
+git ls-files -z '*.sh' | xargs -0 -n 1 shellcheck -s bash -x
+```
+
 ## Pull request process
 
 1. Search our repository for open or closed [pull requests][prs] that relates
