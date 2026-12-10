@@ -464,16 +464,16 @@ setCloudflaredLogLevel() {
     CLOUDFLARED_LOG="info"
 
     # Check if user wishes to change log severity
-    if withSafeConfig bashio::config.has_value 'run_parameters'; then
-        bashio::log.trace "bashio::config.has_value 'run_parameters'"
-        for run_parameter in $(withSafeConfig bashio::config 'run_parameters'); do
-            bashio::log.trace "Checking configured run parameter."
-            if [[ $run_parameter == --loglevel=* ]]; then
-                CLOUDFLARED_LOG=${run_parameter#*=}
-                bashio::log.trace "Setting Cloudflared log level from run parameters."
-            fi
-        done
-    fi
+    local -a run_parameters
+    local run_parameter
+    readRunParameters
+    for run_parameter in "${run_parameters[@]}"; do
+        bashio::log.trace "Checking configured run parameter."
+        if [[ $run_parameter == --loglevel=* ]]; then
+            CLOUDFLARED_LOG=${run_parameter#*=}
+            bashio::log.trace "Setting Cloudflared log level from run parameters."
+        fi
+    done
 
     bashio::log.debug "Cloudflared log level configured."
 

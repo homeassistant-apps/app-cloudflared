@@ -61,12 +61,12 @@ for level in info debug trace; do
                 # Called indirectly by Bashio's API helper.
                 # shellcheck disable=SC2329
                 curl() { printf 'SYNTHETIC_FAILED_RESPONSE'; return 1; }
-                if withSafeConfig bashio::app.config >/dev/null; then
+                if ( setCloudflaredLogLevel ) >/dev/null; then
                     fail "Configuration read failure was hidden"
                 fi
             else
-                TEST_APP_CONFIG='{"tunnel_name":"homeassistant","post_quantum":true,"run_parameters":["--label=SYNTHETIC_LABEL","--loglevel=info"]}'
-                expected_args=(cloudflared tunnel --no-autoupdate --metrics=0.0.0.0:36500 --post-quantum --label=SYNTHETIC_LABEL --loglevel=info)
+                TEST_APP_CONFIG='{"tunnel_name":"homeassistant","post_quantum":true,"run_parameters":["--label=SYNTHETIC_LABEL with spaces","--loglevel=info"]}'
+                expected_args=(cloudflared tunnel --no-autoupdate --metrics=0.0.0.0:36500 --post-quantum "--label=SYNTHETIC_LABEL with spaces" --loglevel=info)
 
                 if [[ "${mode}" == "remote" ]]; then
                     TEST_APP_CONFIG=$(jq -c '.tunnel_token = "SYNTHETIC_TUNNEL_TOKEN"' <<<"${TEST_APP_CONFIG}")

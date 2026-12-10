@@ -9,7 +9,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/usr/lib/cloudflared-config.sh"
 
 declare config_file="/tmp/config.json"
 declare certificate="/data/cert.pem"
-declare -a options
+declare -a options run_parameters
 
 # Set common cloudflared tunnel options
 options+=(--no-autoupdate)
@@ -22,13 +22,11 @@ if withSafeConfig bashio::config.true 'post_quantum'; then
 fi
 
 # Check for additional run parameters
-if withSafeConfig bashio::config.has_value 'run_parameters'; then
-    bashio::log.trace "bashio::config.has_value 'run_parameters'"
-    for run_parameter in $(withSafeConfig bashio::config 'run_parameters'); do
-        bashio::log.trace "Adding configured run parameter."
-        options+=("${run_parameter}")
-    done
-fi
+readRunParameters
+for run_parameter in "${run_parameters[@]}"; do
+    bashio::log.trace "Adding configured run parameter."
+    options+=("${run_parameter}")
+done
 
 # Check if we run local or remote managed tunnel and set related options
 if withSafeConfig bashio::config.has_value 'tunnel_token'; then
