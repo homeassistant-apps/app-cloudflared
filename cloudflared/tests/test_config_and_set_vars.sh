@@ -70,6 +70,23 @@ check_mock_config() {
     assert_eq $'{"hostname":"one.example"}\n{"hostname":"two.example"}' "${hosts}" "compact JSON objects"
 }
 
+# The mocks are called by waitForDns.
+# shellcheck disable=SC2329
+check_wait_for_dns() {
+    local resolvable_host="$1" wait_cycles="$2" expected_warnings="$3" expected_infos="$4"
+    local sleeps=0 warnings=0 infos=0
+
+    getent() { (( sleeps >= wait_cycles )) && [[ "$2" == "${resolvable_host}" ]]; }
+    sleep() { sleeps=$((sleeps + 1)); SECONDS=$((SECONDS + $1)); }
+    bashio::log.warning() { warnings=$((warnings + 1)); }
+    bashio::log.info() { infos=$((infos + 1)); }
+
+    waitForDns
+    assert_eq "${wait_cycles}" "${sleeps}" "wait cycles"
+    assert_eq "${expected_warnings}" "${warnings}" "warnings"
+    assert_eq "${expected_infos}" "${infos}" "info messages"
+}
+
 run_test "Bashio JSON queries" check_mock_config
 run_test "v1 HTTP storage" check_config config-basic.yaml http-v1.json http://homeassistant:80
 run_test "v1 HTTPS storage" check_config config-basic.yaml http-v1-ssl.json https://homeassistant:443
@@ -79,6 +96,9 @@ run_test "YAML without storage" check_config config-basic.yaml '' https://homeas
 run_test "defaults without storage" check_config config-default.yaml '' http://homeassistant:8123
 run_test "unknown storage version" check_config config-basic.yaml http-v-1.json http://homeassistant:80
 run_test "custom tunnel name" check_config config-default.yaml '' http://homeassistant:8123 my-tunnel
+run_test "DNS ready" check_wait_for_dns region1.v2.argotunnel.com 0 0 0
+run_test "DNS ready for API only" check_wait_for_dns api.cloudflare.com 0 0 0
+run_test "DNS ready after 65s" check_wait_for_dns region1.v2.argotunnel.com 13 2 1
 
 if [[ ${TEST_FAILURES} -ne 0 ]]; then
     printf '%s test(s) failed.\n' "${TEST_FAILURES}" >&2

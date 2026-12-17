@@ -262,6 +262,30 @@ checkConnectivity() {
 }
 
 # ------------------------------------------------------------------------------
+# Waits until DNS can resolve Cloudflare. After a power outage, the network may
+# come up after the app; failing then would leave the app stopped.
+# ------------------------------------------------------------------------------
+waitForDns() {
+    bashio::log.trace "${FUNCNAME[0]}"
+    local started="${SECONDS}" next_warning="${SECONDS}" waited=false
+
+    # Either name is enough, so a DNS filter blocking one cannot stall startup
+    until getent hosts region1.v2.argotunnel.com &>/dev/null ||
+        getent hosts api.cloudflare.com &>/dev/null; do
+        if (( SECONDS >= next_warning )); then
+            bashio::log.warning "Cannot resolve region1.v2.argotunnel.com or api.cloudflare.com yet. Waiting for DNS before connecting to Cloudflare; check the network and DNS settings if this persists."
+            next_warning=$((SECONDS + 60))
+        fi
+        waited=true
+        sleep 5
+    done
+
+    if bashio::var.true "${waited}"; then
+        bashio::log.info "DNS is available after $((SECONDS - started))s, continuing"
+    fi
+}
+
+# ------------------------------------------------------------------------------
 # Check if Cloudflared certificate (authorization) is available
 # ------------------------------------------------------------------------------
 hasCertificate() {
@@ -497,10 +521,13 @@ main() {
     if withSafeConfig bashio::config.has_value 'tunnel_token'; then
         bashio::log.info "Using Cloudflare Remote Management Tunnel"
         bashio::log.info "All app configuration options except tunnel_token will be ignored."
+        waitForDns
         bashio::exit.ok
     fi
 
     validateConfigAndSetVars
+
+    waitForDns
 
     if ! hasCertificate; then
         createCertificate

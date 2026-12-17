@@ -43,6 +43,8 @@ cloudflared() {
     esac
 }
 
+getent() { :; }
+
 checkConnectivity() { :; }
 
 for level in info debug trace; do
