@@ -329,6 +329,21 @@ after attempting to connect to find the correct IP.**
 
 Remember to restart Home Assistant after those changes.
 
+## Watchdog
+
+Home Assistant can restart the app automatically when it stops with an
+error. To enable this, turn on the `Watchdog` toggle on the app's `Info` tab.
+It is off by default.
+
+The Supervisor limits these restarts (currently to 10 within 30 minutes). If
+the app keeps failing during that time, it stays stopped until you start it
+again.
+
+The watchdog does not check whether the tunnel is connected, because the app
+intentionally has no health check. Cloudflared reconnects by itself when the
+connection to Cloudflare drops. A health check would restart the app every
+few minutes during an outage and could interrupt the first-time login.
+
 ## App Wiki
 
 For more advance [How-Tos][how-tos] and a [Troubleshooting Section][troubleshooting],
