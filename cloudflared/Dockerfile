@@ -11,11 +11,13 @@ ARG YQ_VERSION="4.53.3-r2"
 # renovate: datasource=github-releases depName=cloudflared packageName=cloudflare/cloudflared versioning=loose
 ARG CLOUDFLARED_VERSION="2026.12.2"
 
+# Install yq and cloudflared before copying the runtime scripts, so editing
+# a script does not invalidate the dependency layer
+COPY rootfs/build.sh /build.sh
+RUN ["/build.sh"]
+
 # Copy root filesystem
 COPY rootfs /
-
-# Run the script that installs caddy and cloudflared
-RUN ["/build.sh"]
 
 CMD ["/run.sh"]
 
