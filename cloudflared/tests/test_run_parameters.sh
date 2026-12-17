@@ -97,6 +97,8 @@ for consumer in launcher prepare; do
             case "${failure}" in
                 config-read)
                     TEST_APP_CONFIG='{"run_parameters":["--label=valid"]}'
+                    # Called indirectly by readRunParameters.
+                    # shellcheck disable=SC2329
                     bashio::app.config() { printf '%s' "${TEST_APP_CONFIG}"; return 42; }
                     ;;
                 invalid-json) TEST_APP_CONFIG='{"run_parameters":[' ;;
