@@ -41,8 +41,9 @@ configuration:
   tunnel_token:
     name: Cloudflare Tunnel Token
     description: >-
-      Wenn diese Option gesetzt ist, werden alle anderen Optionen ignoriert.
-      Wird verwendet, wenn der Tunnel mit dem Cloudflare Dashboard
-      eingerichtet wird.
+      Wird verwendet, wenn der Tunnel im Cloudflare Dashboard eingerichtet
+      wird. Das Routing wird dann in Cloudflare verwaltet und die
+      Routing-Optionen werden ignoriert. Post-Quantum-Kryptographie,
+      Laufzeitparameter und Log Level gelten weiterhin.
 network:
   36500/tcp: Web-Interface für Metriken (36500/tcp)
