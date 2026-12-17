@@ -414,9 +414,7 @@ createConfig() {
         fallback_service="http://a0d7b954-nginxproxymanager:80"
     elif withSafeConfig bashio::config.has_value 'catch_all_service'; then
         bashio::log.info "Running with Catch all Service"
-        if ! fallback_service="$(withSafeConfig bashio::config 'catch_all_service')"; then
-            bashio::exit.nok "Unable to read configured catch_all_service."
-        fi
+        fallback_service="$(withSafeConfig bashio::config 'catch_all_service')"
     else
         # Send all other requests to HTTP 404
         fallback_service="http_status:404"
