@@ -3,6 +3,8 @@
 
 declare -Ag TEST_CONFIG
 TEST_CONFIG=()
+__BASHIO_LOG_LEVEL=5
+__BASHIO_LOG_LEVEL_INFO=5
 
 bashio::log.trace() { :; }
 bashio::log.info() { :; }
