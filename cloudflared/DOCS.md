@@ -321,7 +321,18 @@ In order to do so, add the following in the `HTTP server` section under
 range of the docker network is always the same._
 
 - `Reverse proxy - Trust X-Forwarded-For`: true
-- `Reverse proxy - Add trusted proxies`: 172.30.33.0/24
+- `Reverse proxy - Add trusted proxies`: 172.30.33.0/24 and
+  fd0c:ac1e:2100::/48 (two separate entries)
+
+Since Supervisor 2026.04, the docker network uses both IPv4 and IPv6 by
+default. Requests use IPv4 when the tunnel service points to `homeassistant`,
+as local tunnels do automatically. If a service is reached over IPv6, e.g.,
+because a hostname in a remotely managed tunnel only resolves to an IPv6
+address, requests come from the app's IPv6 address instead. Without the IPv6
+entry, Home Assistant logs
+`Received X-Forwarded-For header from an untrusted proxy fd0c:ac1e:2100::…`
+and answers with `400: Bad Request`. Supervisor reserves no IPv6 range for
+apps only, so the IPv6 entry covers the whole Supervisor network.
 
 **If you are using non-standard hosting methods of HA (e.g. Proxmox), you
 might have to add another IP(range) here. Check your HA logs
