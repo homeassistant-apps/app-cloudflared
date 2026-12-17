@@ -519,9 +519,9 @@ main() {
 
     # Run service with tunnel token without creating config
     if withSafeConfig bashio::config.has_value 'tunnel_token'; then
+        waitForDns
         bashio::log.info "Using Cloudflare Remote Management Tunnel"
         bashio::log.info "All app configuration options except tunnel_token will be ignored."
-        waitForDns
         bashio::exit.ok
     fi
 
