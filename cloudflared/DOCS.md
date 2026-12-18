@@ -331,18 +331,22 @@ Remember to restart Home Assistant after those changes.
 
 ## Watchdog
 
-Home Assistant can restart the app automatically when it stops with an
-error. To enable this, turn on the `Watchdog` toggle on the app's `Info` tab.
-It is off by default.
+The app reports its health to Home Assistant. It is unhealthy if the tunnel
+
+- was connected before, but has been disconnected for more than 5 minutes, or
+- has not connected within 1 hour after the app started. This leaves time for
+  the first-time login.
+
+Short outages are not reported, because Cloudflared reconnects by itself. The
+logs show when the app becomes unhealthy and when it is healthy again.
+
+Home Assistant only acts on this if you turn on the `Watchdog` toggle on the
+app's `Info` tab. It is off by default. With the watchdog enabled, Home
+Assistant restarts the app when it is unhealthy or stops with an error.
 
 The Supervisor limits these restarts (currently to 10 within 30 minutes). If
 the app keeps failing during that time, it stays stopped until you start it
 again.
-
-The watchdog does not check whether the tunnel is connected, because the app
-intentionally has no health check. Cloudflared reconnects by itself when the
-connection to Cloudflare drops. A health check would restart the app every
-few minutes during an outage and could interrupt the first-time login.
 
 ## App Wiki
 
