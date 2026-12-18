@@ -1,0 +1,66 @@
+---
+# Release Drafter v8 configuration. The organization-wide fallback in
+# homeassistant-apps/.github still serves repositories on Release Drafter v6/v7,
+# which do not support the `when`, `semver-increment` and `$CHANGE_*` syntax.
+name-template: "v$RESOLVED_VERSION"
+tag-template: "v$RESOLVED_VERSION"
+pr-template: "- $CHANGE_TITLE @$CHANGE_AUTHOR ([#$PR_NUMBER]($PR_URL))"
+sort-direction: ascending
+filter-by-range: "<1000.0.0"
+
+categories:
+  - title: "🚨 Breaking changes"
+    when:
+      labels:
+        - "breaking-change"
+  - title: "✨ New features"
+    when:
+      labels:
+        - "new-feature"
+  - title: "🐛 Bug fixes"
+    when:
+      labels:
+        - "bugfix"
+  - title: "🚀 Enhancements"
+    when:
+      labels:
+        - "enhancement"
+        - "refactor"
+        - "performance"
+  - title: "🧰 Maintenance"
+    when:
+      labels:
+        - "maintenance"
+        - "ci"
+  - title: "📚 Documentation"
+    when:
+      labels:
+        - "documentation"
+  - title: "🌎 Translations"
+    when:
+      labels:
+        - "translations"
+  - title: "⬆️ Dependency updates"
+    when:
+      labels:
+        - "dependencies"
+  - type: "version-resolver"
+    semver-increment: "major"
+    when:
+      labels:
+        - "major"
+        - "breaking-change"
+  - type: "version-resolver"
+    semver-increment: "minor"
+    when:
+      labels:
+        - "minor"
+        - "new-feature"
+  - type: "version-resolver"
+    semver-increment: "patch"
+
+template: |
+  $CHANGES
+
+category-template: |
+  ### $TITLE
