@@ -187,6 +187,27 @@ run_test "ingress without primary hostname" check_ingress_without_primary_hostna
 run_test "malformed additional host" check_ingress_rejects_malformed_host
 run_test "failed additional_hosts read" check_failed_additional_hosts_read
 
+# The mocks are called by waitForDns.
+# shellcheck disable=SC2329
+check_wait_for_dns() {
+    local resolvable_host="$1" wait_cycles="$2" expected_warnings="$3" expected_infos="$4"
+    local sleep_count=0 warning_count=0 info_count=0
+
+    getent() { (( sleep_count >= wait_cycles )) && [[ "$2" == "${resolvable_host}" ]]; }
+    sleep() { sleep_count=$((sleep_count + 1)); SECONDS=$((SECONDS + $1)); }
+    bashio::log.warning() { warning_count=$((warning_count + 1)); }
+    bashio::log.info() { info_count=$((info_count + 1)); }
+
+    waitForDns
+    assert_eq "${wait_cycles}" "${sleep_count}" "wait cycles"
+    assert_eq "${expected_warnings}" "${warning_count}" "warnings"
+    assert_eq "${expected_infos}" "${info_count}" "info messages"
+}
+
+run_test "DNS ready" check_wait_for_dns region1.v2.argotunnel.com 0 0 0
+run_test "DNS ready for API only" check_wait_for_dns api.cloudflare.com 0 0 0
+run_test "DNS ready after 65s" check_wait_for_dns region1.v2.argotunnel.com 13 2 1
+
 if [[ ${TEST_FAILURES} -ne 0 ]]; then
     printf '%s test(s) failed.\n' "${TEST_FAILURES}" >&2
     exit 1
