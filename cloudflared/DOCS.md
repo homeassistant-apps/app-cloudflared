@@ -19,10 +19,10 @@ app.
 1. A domain name (e.g. example.com) using Cloudflare for DNS. If you don't have
    one see [Domain name and Cloudflare set up][how-tos].
    Please be aware that domains from **Freenom** do not work anymore, so you
-   have to chose / migrate to another registrar.
+   have to choose / migrate to another registrar.
 1. If you have not done already, [activate Websockets in Cloudflare for your
    domain][cloudflare-websockets].
-1. Decide between a local tunnel (managed by the app or a remote tunnel
+1. Decide between a local tunnel (managed by the app) or a remote tunnel
    (managed in Cloudflare's interface). [Learn more][app-remote-or-local].
 1. This app should be [installed][app-installation] but not started yet.
 
@@ -49,7 +49,7 @@ empty and set `additional_hosts` as [described below](#configuration).
 1. Access your Home Assistant via the remote URL without port e.g.
    `https://ha.example.com/`
 
-A tunnel should now be listed in your Cloudflare Teams dashboard.
+A tunnel should now be listed in your Cloudflare Zero Trust dashboard.
 Please review the additional configuration options below.
 If the local tunnel credentials are missing, the app attempts to retrieve them
 from Cloudflare before creating a new tunnel. This recovery requires a tunnel
@@ -62,7 +62,7 @@ Trust Dashboard and provide the token to the app.
 
 1. Configure the `HTTP server` in your Home Assistant settings as
    [described below](#http-server)
-1. Create a Cloudflare Tunnel in the Cloudflare Teams dashboard following
+1. Create a Cloudflare Tunnel in the Cloudflare Zero Trust dashboard following
    [this how-to][app-remote-tunnel]
 1. Set `tunnel_token` app option to your [tunnel token][create-remote-managed-tunnel]
    (routing is managed in Cloudflare; [`post_quantum`](#option-post_quantum),
@@ -75,7 +75,7 @@ Trust Dashboard and provide the token to the app.
 
 Your tunnel should now be associated with the Cloudflared app. Routing changes,
 such as public hostnames and their services, must be made in the Cloudflare
-Teams dashboard. If local routing options are also set, the app warns which
+Zero Trust dashboard. If local routing options are also set, the app warns which
 options it ignores; no option values are included in the warning.
 
 ## Configuration
@@ -155,7 +155,7 @@ anymore. Nevertheless, you should also manually delete the DNS entry from
 Cloudflare since it can not be deleted by the app._
 
 **Note 2**: _If you want to fully delete the additional_hosts option,
-you have to add an empty array in the configuration as follows:._
+you have to add an empty array in the configuration as follows:_
 
 ```yaml
 additional_hosts: []
@@ -247,15 +247,16 @@ You can add additional run parameters to the cloudflared daemon using this
 parameter. Check the [Cloudflare documentation][cloudflare-run_parameter]
 for all available parameters and their explanation.
 
-Add each option as a separate list item. Each item is passed as one argument
-without shell splitting or wildcard expansion. For example,
+Add each option as a separate list item in the form `--name=value`. Each item
+is passed as one argument without shell splitting or wildcard expansion. For example,
 `"--label=home assistant"` remains a single argument.
 
 Valid parameters to add are:
 
-- --​​edge-bind-address
+- --edge-bind-address
 - --edge-ip-version
 - --grace-period
+- --ha-connections
 - --label
 - --logfile
 - --loglevel
@@ -264,7 +265,6 @@ Valid parameters to add are:
 - --region
 - --retries
 - --tag
-- --ha-connections
 
 Use `--label` to give this connector a recognizable name in Cloudflare. This is
 useful when multiple connectors run the same tunnel. The label does not change
@@ -309,6 +309,7 @@ Possible values are:
 - `trace`: Show every detail, like all called internal functions.
 - `debug`: Shows detailed debug information.
 - `info`: Normal (usually) interesting events.
+- `notice`: Normal but significant events.
 - `warning`: Exceptional occurrences that are not errors.
 - `error`: Runtime errors that do not require immediate action.
 - `fatal`: Something went terribly wrong. App becomes unusable.
@@ -375,7 +376,7 @@ the timeouts above keep them several minutes apart.
 
 ## App Wiki
 
-For more advance [How-Tos][how-tos] and a [Troubleshooting Section][troubleshooting],
+For more advanced [How-Tos][how-tos] and a [Troubleshooting Section][troubleshooting],
 please visit the [App Wiki on GitHub][app-wiki].
 
 ## Authors & contributors
@@ -413,10 +414,6 @@ SOFTWARE.
 [app-remote-tunnel]: https://github.com/homeassistant-apps/app-cloudflared/wiki/How-tos#how-to-configure-remote-tunnels
 [app-remote-or-local]: https://github.com/homeassistant-apps/app-cloudflared/wiki/How-tos#local-vs-remote-managed-tunnels
 [app-wiki]: https://github.com/homeassistant-apps/app-cloudflared/wiki
-[advancedconfiguration]: https://www.home-assistant.io/getting-started/configuration/
-[http-integration]: https://www.home-assistant.io/getting-started/configuration/
-[homeassistant-config-splitting]: https://www.home-assistant.io/docs/configuration/splitting_configuration/
-[homeassistant-config-packages]: https://www.home-assistant.io/docs/configuration/packages/
 [cloudflare-sssa]: https://www.cloudflare.com/en-gb/terms/
 [cloudflare-run_parameter]: https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/configure-tunnels/tunnel-run-parameters/
 [cloudflare-websockets]: https://developers.cloudflare.com/network/websockets/
