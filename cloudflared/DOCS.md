@@ -332,13 +332,36 @@ In order to do so, add the following in the `HTTP server` section under
 range of the docker network is always the same._
 
 - `Reverse proxy - Trust X-Forwarded-For`: true
-- `Reverse proxy - Add trusted proxies`: 172.30.33.0/24
+- `Reverse proxy - Add trusted proxies`: 172.30.33.0/24 and
+  fd0c:ac1e:2100::/48
 
 **If you are using non-standard hosting methods of HA (e.g. Proxmox), you
 might have to add another IP(range) here. Check your HA logs
 after attempting to connect to find the correct IP.**
 
 Remember to restart Home Assistant after those changes.
+
+## Watchdog
+
+The app reports its health to Home Assistant every 30 seconds. It reports
+itself unhealthy if the tunnel
+
+- was connected before, but has been disconnected for more than 5 minutes, or
+- has not connected within 1 hour after the app started. This leaves time for
+  the first-time login.
+
+Short outages are not reported, because Cloudflared reconnects by itself. The
+logs show when the app becomes unhealthy and when it is healthy again.
+
+Home Assistant only acts on this if you turn on the `Watchdog` toggle on the
+app's `Info` tab. It is off by default. With the watchdog enabled, Home
+Assistant restarts the app when it reports itself unhealthy 3 times in a row,
+or when it stops unexpectedly.
+
+Home Assistant limits these restarts. If the app keeps stopping right after it
+starts, Home Assistant gives up and the app stays stopped until you start it
+again. Restarts because of the health check do not reach this limit, because
+the timeouts above keep them several minutes apart.
 
 ## App Wiki
 
