@@ -14,23 +14,121 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../../../usr/lib/cloudflared-config.sh
 # Helper: Executes a command with exponential backoff retry logic
 # ------------------------------------------------------------------------------
 runWithRetry() {
-    local max_retries="${1:-4}"
+    local max_attempts="${1:-4}"
     local retry_delay="${2:-2}"
     local description="$3"
     shift 3
 
-    local attempt=1
-    while [ $attempt -le "$max_retries" ]; do
+    local attempt
+    for ((attempt = 1; attempt <= max_attempts; attempt++)); do
         if "$@"; then
             return 0
         fi
-        bashio::log.warning "Failed to ${description} (Attempt ${attempt}/${max_retries}). Retrying in ${retry_delay}s..."
-        sleep "$retry_delay"
-        attempt=$((attempt + 1))
+        if ((attempt == max_attempts)); then
+            bashio::log.warning "Failed to ${description} (Attempt ${attempt}/${max_attempts}). No attempts remain."
+            break
+        fi
+        bashio::log.warning "Failed to ${description} (Attempt ${attempt}/${max_attempts}). Retrying in ${retry_delay}s..."
+        sleep "${retry_delay}"
         retry_delay=$((retry_delay * 2))
     done
 
     return 1
+}
+
+# ------------------------------------------------------------------------------
+# Sets ha_url, the local origin for the external_hostname route
+#
+# Home Assistant HTTP storage is preferred: once its settings map exists, it
+# decides TLS even if configuration.yaml still has certificates. YAML is parsed
+# only for values storage cannot provide; port 8123 without TLS covers the rest.
+# ------------------------------------------------------------------------------
+setHomeAssistantUrl() {
+    bashio::log.trace "${FUNCNAME[0]}"
+
+    if bashio::var.is_empty "${external_hostname}"; then
+        bashio::log.debug "No external_hostname configured, skipping check of Home Assistant port and SSL"
+        ha_url="http://homeassistant:8123"
+        return 0
+    fi
+
+    bashio::log.debug "Checking Home Assistant port and if SSL is used..."
+    local ha_config_file="${HOMEASSISTANT_CONFIG_FILE:-/homeassistant/configuration.yaml}"
+    local ha_storage_http="${HOMEASSISTANT_STORAGE_HTTP:-/homeassistant/.storage/http}"
+    local ha_port=""
+    local ha_ssl=""
+
+    if [[ -f "${ha_storage_http}" ]]; then
+        local storage_values
+        local -a storage_fields=()
+        # Prints the version, then the port and TLS state when a settings map
+        # exists: version 1 keeps it in .data, versions 2 and 3 in .data.stable.
+        if storage_values=$(jq -r '
+            (.version | tojson) as $version
+            | (if (.data | type) != "object" then null
+               elif $version == "1" then .data
+               else .data.stable
+               end) as $settings
+            | $version,
+              if ($settings | type) == "object" then
+                  ($settings.server_port | if type == "number" then tostring else "" end),
+                  ([$settings.ssl_certificate, $settings.ssl_key] | all(. != null and . != ""))
+              else
+                  "", ""
+              end
+        ' "${ha_storage_http}" 2>/dev/null); then
+            readarray -t storage_fields <<<"${storage_values}"
+            case "${storage_fields[0]}" in
+                1 | 2 | 3) ;;
+                *)
+                    bashio::log.warning "Unknown Home Assistant storage version '${storage_fields[0]}' in ${ha_storage_http}, falling back to version 2 behavior"
+                    ;;
+            esac
+
+            ha_port="${storage_fields[1]:-}"
+            ha_ssl="${storage_fields[2]:-}"
+            if [[ -n "${ha_port}" ]]; then
+                bashio::log.debug "Read Home Assistant port from ${ha_storage_http}: ${ha_port}"
+            fi
+            if [[ -n "${ha_ssl}" ]]; then
+                bashio::log.debug "Read Home Assistant SSL from ${ha_storage_http}: ${ha_ssl}"
+            fi
+        else
+            bashio::log.warning "Unable to parse Home Assistant HTTP storage at ${ha_storage_http}, falling back to ${ha_config_file}"
+        fi
+    fi
+
+    if [[ -z "${ha_port}" || -z "${ha_ssl}" ]]; then
+        local yaml_values
+        local -a yaml_fields=()
+        if yaml_values=$(yq '(.http.server_port // ""), (.http.ssl_certificate != null and .http.ssl_key != null)' "${ha_config_file}" 2>/dev/null); then
+            readarray -t yaml_fields <<<"${yaml_values}"
+            if [[ -z "${ha_port}" && -n "${yaml_fields[0]:-}" ]]; then
+                ha_port="${yaml_fields[0]}"
+                bashio::log.debug "Read Home Assistant port from ${ha_config_file}: ${ha_port}"
+            fi
+            if [[ -z "${ha_ssl}" && -n "${yaml_fields[1]:-}" ]]; then
+                ha_ssl="${yaml_fields[1]}"
+                bashio::log.debug "Read Home Assistant SSL from ${ha_config_file}: ${ha_ssl}"
+            fi
+        else
+            bashio::log.warning "Unable to parse Home Assistant configuration file at ${ha_config_file}, using defaults for settings not found in storage"
+        fi
+    fi
+
+    ha_port="${ha_port:-8123}"
+    ha_ssl="${ha_ssl:-false}"
+    bashio::log.debug "ha_port: ${ha_port}"
+    bashio::log.debug "ha_ssl: ${ha_ssl}"
+
+    local ha_protocol="http"
+    if bashio::var.true "${ha_ssl}"; then
+        ha_protocol="https"
+    fi
+    bashio::log.debug "ha_protocol: ${ha_protocol}"
+
+    ha_url="${ha_protocol}://homeassistant:${ha_port}"
+    bashio::log.debug "ha_url: ${ha_url}"
 }
 
 # ------------------------------------------------------------------------------
@@ -65,8 +163,10 @@ validateConfigAndSetVars() {
 
     # Set and validate 'additional_hosts'
     if withSafeConfig bashio::config.has_value 'additional_hosts'; then
+        local app_config
         local additional_hosts_json
-        if ! additional_hosts_json=$(jq -c '.additional_hosts[]' <<<"$(withSafeConfig bashio::app.config)"); then
+        if ! app_config="$(withSafeConfig bashio::app.config)" ||
+            ! additional_hosts_json=$(jq -c '.additional_hosts[]' <<<"${app_config}"); then
             bashio::exit.nok "Unable to read configured additional_hosts."
         fi
         additional_hosts=()
@@ -112,98 +212,7 @@ validateConfigAndSetVars() {
     # Set other global variables
     tunnel_uuid=""
     data_path="/data"
-
-    bashio::log.debug "Checking Home Assistant port and if SSL is used..."
-    local ha_config_file="${HOMEASSISTANT_CONFIG_FILE:-/homeassistant/configuration.yaml}"
-    local ha_storage_http="${HOMEASSISTANT_STORAGE_HTTP:-/homeassistant/.storage/http}"
-    local ha_port="8123"
-    local ha_ssl="false"
-
-    if bashio::var.is_empty "${external_hostname}"; then
-        bashio::log.debug "No external_hostname configured, skipping check of Home Assistant port and SSL"
-    else
-        local ha_port_from_storage=""
-        local ha_ssl_from_storage=""
-
-        if [[ -f "${ha_storage_http}" ]]; then
-            local storage_base=".data"
-            local storage_version=""
-            storage_version=$(yq '.version' "${ha_storage_http}" 2>/dev/null || true)
-            case "${storage_version}" in
-                1)
-                    storage_base=".data"
-                    ;;
-                2)
-                    storage_base=".data.stable"
-                    ;;
-                *)
-                    bashio::log.warning "Unknown Home Assistant storage version '${storage_version}' in ${ha_storage_http}, falling back to version 2 behavior"
-                    storage_base=".data.stable"
-                    ;;
-            esac
-
-            ha_port_from_storage=$(yq "${storage_base}.server_port" "${ha_storage_http}" 2>/dev/null || true)
-            local ha_ssl_cert_from_storage=""
-            local ha_ssl_key_from_storage=""
-            local storage_is_map=""
-            storage_is_map=$(yq "${storage_base} | select(type == \"!!map\")" "${ha_storage_http}" 2>/dev/null || true)
-
-            if [[ -n "${storage_is_map}" ]]; then
-                ha_ssl_cert_from_storage=$(yq "${storage_base}.ssl_certificate" "${ha_storage_http}" 2>/dev/null || true)
-                ha_ssl_key_from_storage=$(yq "${storage_base}.ssl_key" "${ha_storage_http}" 2>/dev/null || true)
-
-                if [[ -n "${ha_ssl_cert_from_storage}" || -n "${ha_ssl_key_from_storage}" ]]; then
-                    if [[ "${ha_ssl_cert_from_storage}" != "null" && -n "${ha_ssl_cert_from_storage}" ]] && \
-                        [[ "${ha_ssl_key_from_storage}" != "null" && -n "${ha_ssl_key_from_storage}" ]]; then
-                        ha_ssl_from_storage="true"
-                        bashio::log.debug "Read Home Assistant SSL from ${ha_storage_http}: ${ha_ssl_from_storage}"
-                    else
-                        ha_ssl_from_storage="false"
-                        bashio::log.debug "Read Home Assistant SSL from ${ha_storage_http}: ${ha_ssl_from_storage}"
-                    fi
-                fi
-            fi
-
-            if [[ -n "${ha_port_from_storage}" && "${ha_port_from_storage}" != "null" ]]; then
-                ha_port="${ha_port_from_storage}"
-                bashio::log.debug "Read Home Assistant port from ${ha_storage_http}: ${ha_port}"
-            fi
-
-            if [[ "${ha_ssl_from_storage}" == "true" ]]; then
-                ha_ssl="true"
-            elif [[ "${ha_ssl_from_storage}" == "false" ]]; then
-                ha_ssl="false"
-            fi
-        fi
-
-        if yq . "${ha_config_file}" >/dev/null 2>&1; then
-            if [[ -z "${ha_port_from_storage}" || "${ha_port_from_storage}" == "null" ]]; then
-                ha_port=$(yq ".http.server_port // ${ha_port}" "${ha_config_file}")
-                bashio::log.debug "Read Home Assistant port from ${ha_config_file}: ${ha_port}"
-            fi
-
-            if [[ -z "${ha_ssl_from_storage}" || "${ha_ssl_from_storage}" == "null" ]]; then
-                ha_ssl=$(yq '.http | (has("ssl_certificate") and has("ssl_key"))' "${ha_config_file}")
-                bashio::log.debug "Read Home Assistant SSL from ${ha_config_file}: ${ha_ssl}"
-            fi
-        else
-            bashio::log.warning "Unable to parse Home Assistant configuration file at ${ha_config_file}, assuming port ${ha_port} and no SSL"
-        fi
-    fi
-
-    bashio::log.debug "ha_port: ${ha_port}"
-    bashio::log.debug "ha_ssl: ${ha_ssl}"
-
-    local ha_protocol
-    if bashio::var.true "${ha_ssl}"; then
-        ha_protocol="https"
-    else
-        ha_protocol="http"
-    fi
-    bashio::log.debug "ha_protocol: ${ha_protocol}"
-
-    ha_url="${ha_protocol}://homeassistant:${ha_port}"
-    bashio::log.debug "ha_url: ${ha_url}"
+    setHomeAssistantUrl
 
     if withSafeConfig bashio::config.has_value 'tunnel_name'; then
         tunnel_name="$(withSafeConfig bashio::config 'tunnel_name')"
@@ -387,62 +396,70 @@ createTunnel() {
 }
 
 # ------------------------------------------------------------------------------
+# Prints the local tunnel config as JSON. Configured values are passed to jq as
+# arguments, never as program text.
+#
+# Arguments:
+#   $1 Service for requests that match no hostname (the catch-all route)
+# ------------------------------------------------------------------------------
+buildCloudflaredConfig() {
+    local fallback_service="$1"
+
+    jq -n \
+        --arg tunnel "${tunnel_uuid}" \
+        --arg credentials_file "${data_path}/tunnel.json" \
+        --arg hostname "${external_hostname}" \
+        --arg ha_service "${ha_url}" \
+        --arg fallback_service "${fallback_service}" \
+        '{
+            tunnel: $tunnel,
+            "credentials-file": $credentials_file,
+            ingress: (
+                (if $hostname == "" then [] else [{hostname: $hostname, service: $ha_service}] end)
+                + ($ARGS.positional | map(
+                    .disableChunkedEncoding as $disable_chunked_encoding
+                    | del(.disableChunkedEncoding)
+                    | if $disable_chunked_encoding == null then .
+                      else .originRequest += {disableChunkedEncoding: $disable_chunked_encoding}
+                      end
+                ))
+                + [{service: $fallback_service}]
+                | map(.originRequest += {noTLSVerify: true})
+            )
+        }' \
+        --jsonargs "${additional_hosts[@]}"
+}
+
+# ------------------------------------------------------------------------------
 # Create Cloudflare config with variables from HA-App-Config
 # ------------------------------------------------------------------------------
 createConfig() {
     local config
+    local fallback_service
     bashio::log.trace "${FUNCNAME[0]}"
     bashio::log.info "Creating config file..."
 
-    # Add tunnel information
-    config=$(jq -rc "." <<<"{\"tunnel\":\"${tunnel_uuid}\"}")
-    config=$(jq -rc ".\"credentials-file\" += \"${data_path}/tunnel.json\"" <<<"${config}")
-
-    # Add Service for Home Assistant if 'external_hostname' is set
-    if withSafeConfig bashio::config.has_value 'external_hostname'; then
-        config=$(jq -rc ".\"ingress\" += [{\"hostname\": \"${external_hostname}\", \"service\": \"${ha_url}\"}]" <<<"${config}")
-    fi
-
-    # Check for configured additional hosts and add them if existing
-    local additional_host
-    local disableChunkedEncoding
-    for additional_host in "${additional_hosts[@]}"; do
-        # Check for originRequest configuration option: disableChunkedEncoding
-        disableChunkedEncoding=$(jq -r ". | select(.disableChunkedEncoding != null) | .disableChunkedEncoding " <<<"${additional_host}")
-        if ! [[ ${disableChunkedEncoding} == "" ]]; then
-            additional_host=$(jq -rc "del(.disableChunkedEncoding)" <<<"${additional_host}")
-            additional_host=$(jq -rc ".originRequest += {\"disableChunkedEncoding\": ${disableChunkedEncoding}}" <<<"${additional_host}")
-        fi
-
-        # Add additional_host config to ingress config
-        config=$(jq -rc ".ingress[.ingress | length ] |= . + ${additional_host}" <<<"${config}")
-    done
-
     # Check if NGINX Proxy Manager is used to finalize configuration
     if withSafeConfig bashio::config.true 'nginx_proxy_manager'; then
-
         bashio::log.warning "Running with Nginxproxymanager support, make sure the app is installed and running."
-        config=$(jq -rc ".\"ingress\" += [{\"service\": \"http://a0d7b954-nginxproxymanager:80\"}]" <<<"${config}")
+        fallback_service="http://a0d7b954-nginxproxymanager:80"
+    elif withSafeConfig bashio::config.has_value 'catch_all_service'; then
+        bashio::log.info "Running with Catch all Service"
+        fallback_service="$(withSafeConfig bashio::config 'catch_all_service')"
     else
-
-        # Check if catch all service is defined
-        if withSafeConfig bashio::config.has_value 'catch_all_service'; then
-
-            bashio::log.info "Runing with Catch all Service"
-            # Setting catch all service to defined URL
-            config=$(jq -rc --arg service "$(withSafeConfig bashio::config 'catch_all_service')" '.ingress += [{service: $service}]' <<<"${config}")
-        else
-            # Finalize config without NPM support and catch all service, sending all other requests to HTTP:404
-            config=$(jq -rc ".\"ingress\" += [{\"service\": \"http_status:404\"}]" <<<"${config}")
-        fi
+        # Send all other requests to HTTP 404
+        fallback_service="http_status:404"
     fi
 
-    # Deactivate TLS verification for all services
-    config=$(jq -rc ".ingress[].originRequest += {\"noTLSVerify\": true}" <<<"${config}")
+    if ! config=$(buildCloudflaredConfig "${fallback_service}"); then
+        bashio::exit.nok "Failed to build Cloudflare config."
+    fi
 
     # Write content of config variable to config file for cloudflared
     local default_config="/tmp/config.json"
-    jq "." <<<"${config}" >"${default_config}"
+    if ! printf '%s\n' "${config}" >"${default_config}"; then
+        bashio::exit.nok "Failed to write Cloudflare config to ${default_config}."
+    fi
 
     # Validate config using cloudflared
     bashio::log.info "Validating config file..."
@@ -488,16 +505,16 @@ setCloudflaredLogLevel() {
     CLOUDFLARED_LOG="info"
 
     # Check if user wishes to change log severity
-    if withSafeConfig bashio::config.has_value 'run_parameters'; then
-        bashio::log.trace "bashio::config.has_value 'run_parameters'"
-        for run_parameter in $(withSafeConfig bashio::config 'run_parameters'); do
-            bashio::log.trace "Checking configured run parameter."
-            if [[ $run_parameter == --loglevel=* ]]; then
-                CLOUDFLARED_LOG=${run_parameter#*=}
-                bashio::log.trace "Setting Cloudflared log level from run parameters."
-            fi
-        done
-    fi
+    local -a run_parameters
+    local run_parameter
+    readRunParameters
+    for run_parameter in "${run_parameters[@]}"; do
+        bashio::log.trace "Checking configured run parameter."
+        if [[ $run_parameter == --loglevel=* ]]; then
+            CLOUDFLARED_LOG=${run_parameter#*=}
+            bashio::log.trace "Setting Cloudflared log level from run parameters."
+        fi
+    done
 
     bashio::log.debug "Cloudflared log level configured."
 
@@ -521,7 +538,7 @@ main() {
     if withSafeConfig bashio::config.has_value 'tunnel_token'; then
         waitForDns
         bashio::log.info "Using Cloudflare Remote Management Tunnel"
-        bashio::log.info "All app configuration options except tunnel_token will be ignored."
+        bashio::log.info "Routing options are ignored; post_quantum, run_parameters and log_level still apply."
         bashio::exit.ok
     fi
 
