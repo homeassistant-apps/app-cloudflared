@@ -18,6 +18,10 @@ RUN --mount=type=bind,source=build.sh,target=/build.sh ["/build.sh"]
 # Copy root filesystem
 COPY rootfs /
 
+# Report the first health state within seconds, the Supervisor waits for it on start
+HEALTHCHECK --start-period=30s --start-interval=5s --interval=30s \
+    CMD ["/usr/bin/healthcheck"]
+
 CMD ["/run.sh"]
 
 # Build arguments

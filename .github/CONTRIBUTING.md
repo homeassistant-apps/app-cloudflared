@@ -25,6 +25,7 @@ these tests.
 ```shell
 bash ./cloudflared/tests/test_config_and_set_vars.sh
 bash ./cloudflared/tests/test_run_parameters.sh
+bash ./cloudflared/tests/test_healthcheck.sh
 ```
 
 The suites use local fixtures and mocks; they do not need a running Home Assistant
