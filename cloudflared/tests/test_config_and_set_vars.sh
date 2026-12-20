@@ -40,6 +40,54 @@ run_test() {
     fi
 }
 
+set_ingress_globals() {
+    tunnel_uuid="tunnel-id"
+    data_path="/data"
+    external_hostname="$1"
+    ha_url="https://homeassistant:443"
+    shift
+    additional_hosts=("$@")
+}
+
+check_ingress_document() {
+    set_ingress_globals ha.example.com \
+        '{"hostname":"router.example.com","service":"http://192.168.1.1","disableChunkedEncoding":false}' \
+        '{"hostname":"nas.example.com","service":"http://192.168.1.2:5000"}'
+    local config
+    config=$(buildCloudflaredConfig 'http://catch.example/"quoted\path')
+    assert_eq '{"tunnel":"tunnel-id","credentials-file":"/data/tunnel.json","ingress":[{"hostname":"ha.example.com","service":"https://homeassistant:443","originRequest":{"noTLSVerify":true}},{"hostname":"router.example.com","service":"http://192.168.1.1","originRequest":{"disableChunkedEncoding":false,"noTLSVerify":true}},{"hostname":"nas.example.com","service":"http://192.168.1.2:5000","originRequest":{"noTLSVerify":true}},{"service":"http://catch.example/\"quoted\\path","originRequest":{"noTLSVerify":true}}]}' \
+        "$(jq -c . <<<"${config}")" "ingress document"
+}
+
+check_ingress_without_primary_hostname() {
+    set_ingress_globals "" \
+        '{"hostname":"one.example.com","service":"http://192.168.1.1"}' \
+        '{"hostname":"two.example.com","service":"http://192.168.1.2"}'
+    local config
+    config=$(buildCloudflaredConfig http_status:404)
+    assert_eq '[["one.example.com","http://192.168.1.1"],["two.example.com","http://192.168.1.2"],[null,"http_status:404"]]' \
+        "$(jq -c '[.ingress[] | [.hostname, .service]]' <<<"${config}")" "routes"
+}
+
+check_ingress_rejects_malformed_host() {
+    set_ingress_globals ha.example.com '{"hostname":'
+    if buildCloudflaredConfig http_status:404 >/dev/null 2>&1; then
+        printf 'FAIL: malformed additional host was accepted\n' >&2
+        return 1
+    fi
+}
+
+# The app config mock is called indirectly by validateConfigAndSetVars.
+# shellcheck disable=SC2329
+check_failed_additional_hosts_read() {
+    TEST_CONFIG=([external_hostname]="example.com" [additional_hosts]="configured")
+    bashio::app.config() { return 1; }
+    local output status=0
+    output=$(validateConfigAndSetVars 2>&1) || status=$?
+    assert_eq 1 "${status}" "exit status"
+    assert_eq "ERROR: Unable to read configured additional_hosts." "${output}" "error"
+}
+
 check_config() {
     local yaml_fixture="$1" storage_fixture="$2" expected_url="$3"
     case_dir="$(mktemp -d)"
@@ -60,6 +108,18 @@ check_config() {
     assert_eq "${4:-homeassistant}" "${tunnel_name}" "tunnel name"
 }
 
+# The warning mock is called indirectly by validateConfigAndSetVars.
+# shellcheck disable=SC2329
+check_config_warnings() {
+    local expected_warnings="$1" warnings=""
+    shift
+    bashio::log.warning() { warnings+="$*"$'\n'; }
+    check_config "$@"
+    # Paths are relative to the temporary case directory.
+    warnings="${warnings//"${case_dir}/"/}"
+    assert_eq "${expected_warnings}" "${warnings%$'\n'}" "warnings"
+}
+
 check_mock_config() {
     local config hosts
     unset TEST_APP_CONFIG
@@ -70,7 +130,41 @@ check_mock_config() {
     assert_eq $'{"hostname":"one.example"}\n{"hostname":"two.example"}' "${hosts}" "compact JSON objects"
 }
 
+# Mocks in this case are called indirectly by runWithRetry.
+# shellcheck disable=SC2329
+check_retry_exhaustion() {
+    local calls=0
+    local -a delays=() warnings=()
+    sleep() { delays+=("$1"); }
+    bashio::log.warning() { warnings+=("$*"); }
+    always_fail() { calls=$((calls + 1)); return 1; }
+
+    if runWithRetry 4 2 "reach Cloudflare" always_fail; then
+        printf 'FAIL: exhausted retries returned success\n' >&2
+        return 1
+    fi
+    assert_eq 4 "${calls}" "attempts"
+    assert_eq "2 4 8" "${delays[*]}" "backoff delays"
+    assert_eq 4 "${#warnings[@]}" "warning count"
+    assert_eq "Failed to reach Cloudflare (Attempt 4/4). No attempts remain." "${warnings[3]}" "final warning"
+}
+
+# Mocks in this case are called indirectly by runWithRetry.
+# shellcheck disable=SC2329
+check_retry_transient_failure() {
+    local calls=0
+    local -a delays=()
+    sleep() { delays+=("$1"); }
+    fail_twice() { calls=$((calls + 1)); ((calls > 2)); }
+
+    runWithRetry 4 2 "reach Cloudflare" fail_twice
+    assert_eq 3 "${calls}" "attempts"
+    assert_eq "2 4" "${delays[*]}" "backoff delays"
+}
+
 run_test "Bashio JSON queries" check_mock_config
+run_test "retry exhaustion skips final backoff" check_retry_exhaustion
+run_test "retry succeeds after transient failures" check_retry_transient_failure
 run_test "v1 HTTP storage" check_config config-basic.yaml http-v1.json http://homeassistant:80
 run_test "v1 HTTPS storage" check_config config-basic.yaml http-v1-ssl.json https://homeassistant:443
 run_test "v2 HTTP storage" check_config config-basic.yaml http-v2.json http://homeassistant:80
@@ -78,7 +172,20 @@ run_test "v2 HTTPS storage" check_config config-basic.yaml http-v2-ssl.json http
 run_test "YAML without storage" check_config config-basic.yaml '' https://homeassistant:443
 run_test "defaults without storage" check_config config-default.yaml '' http://homeassistant:8123
 run_test "unknown storage version" check_config config-basic.yaml http-v-1.json http://homeassistant:80
+run_test "v3 HTTPS storage" check_config_warnings '' config-default.yaml http-v3-ssl.json https://homeassistant:443
+run_test "storage settings without TLS override YAML" check_config config-basic.yaml http-v2-port-only.json http://homeassistant:80
+run_test "missing storage settings use YAML" check_config_warnings '' config-basic.yaml http-v2-no-settings.json https://homeassistant:443
+# Invalid fixtures use .txt so repository JSON and YAML linters skip them.
+run_test "malformed storage uses YAML" check_config_warnings \
+    'Unable to parse Home Assistant HTTP storage at http, falling back to configuration.yaml' \
+    config-basic.yaml http-malformed.txt https://homeassistant:443
+run_test "complete storage skips YAML" check_config_warnings '' config-invalid.txt http-v2.json http://homeassistant:80
+run_test "null YAML TLS values" check_config config-null-tls.yaml '' http://homeassistant:8443
 run_test "custom tunnel name" check_config config-default.yaml '' http://homeassistant:8123 my-tunnel
+run_test "ingress document" check_ingress_document
+run_test "ingress without primary hostname" check_ingress_without_primary_hostname
+run_test "malformed additional host" check_ingress_rejects_malformed_host
+run_test "failed additional_hosts read" check_failed_additional_hosts_read
 
 if [[ ${TEST_FAILURES} -ne 0 ]]; then
     printf '%s test(s) failed.\n' "${TEST_FAILURES}" >&2

@@ -1,0 +1,23 @@
+{
+  "version": 3,
+  "minor_version": 2,
+  "key": "http",
+  "data": {
+    "stable": {
+      "use_x_forwarded_for": true,
+      "server_port": 443,
+      "ssl_certificate": "/ssl/fullchain.pem",
+      "ssl_key": "/ssl/privkey.pem",
+      "ssl_peer_certificate_remote": false,
+      "login_attempts_threshold": -1,
+      "ip_ban_enabled": true,
+      "use_x_frame_options": true,
+      "cors_allowed_origins": ["https://cast.home-assistant.io"],
+      "created_at": "2026-12-10T06:27:37.656162+00:00",
+      "error": null,
+      "error_message": null
+    },
+    "pending": null,
+    "yaml_migration_done": true
+  }
+}
