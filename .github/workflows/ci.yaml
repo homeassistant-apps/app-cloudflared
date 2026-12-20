@@ -64,7 +64,7 @@ jobs:
       - name: ⤵️ Check out code from GitHub
         uses: actions/checkout@v7
       - name: 🚀 Run Hadolint
-        uses: brpaz/hadolint-action@v1.5.0
+        uses: hadolint/hadolint-action@v3.5.0
         with:
           dockerfile: "./${{ needs.information.outputs.target }}/Dockerfile"
 
@@ -129,6 +129,7 @@ jobs:
         run: |
           bash ./cloudflared/tests/test_config_and_set_vars.sh
           bash ./cloudflared/tests/test_run_parameters.sh
+          bash ./cloudflared/tests/test_healthcheck.sh
 
   build:
     name: Build ${{ matrix.architecture }}
