@@ -40,6 +40,54 @@ run_test() {
     fi
 }
 
+set_ingress_globals() {
+    tunnel_uuid="tunnel-id"
+    data_path="/data"
+    external_hostname="$1"
+    ha_url="https://homeassistant:443"
+    shift
+    additional_hosts=("$@")
+}
+
+check_ingress_document() {
+    set_ingress_globals ha.example.com \
+        '{"hostname":"router.example.com","service":"http://192.168.1.1","disableChunkedEncoding":false}' \
+        '{"hostname":"nas.example.com","service":"http://192.168.1.2:5000"}'
+    local config
+    config=$(buildCloudflaredConfig 'http://catch.example/"quoted\path')
+    assert_eq '{"tunnel":"tunnel-id","credentials-file":"/data/tunnel.json","ingress":[{"hostname":"ha.example.com","service":"https://homeassistant:443","originRequest":{"noTLSVerify":true}},{"hostname":"router.example.com","service":"http://192.168.1.1","originRequest":{"disableChunkedEncoding":false,"noTLSVerify":true}},{"hostname":"nas.example.com","service":"http://192.168.1.2:5000","originRequest":{"noTLSVerify":true}},{"service":"http://catch.example/\"quoted\\path","originRequest":{"noTLSVerify":true}}]}' \
+        "$(jq -c . <<<"${config}")" "ingress document"
+}
+
+check_ingress_without_primary_hostname() {
+    set_ingress_globals "" \
+        '{"hostname":"one.example.com","service":"http://192.168.1.1"}' \
+        '{"hostname":"two.example.com","service":"http://192.168.1.2"}'
+    local config
+    config=$(buildCloudflaredConfig http_status:404)
+    assert_eq '[["one.example.com","http://192.168.1.1"],["two.example.com","http://192.168.1.2"],[null,"http_status:404"]]' \
+        "$(jq -c '[.ingress[] | [.hostname, .service]]' <<<"${config}")" "routes"
+}
+
+check_ingress_rejects_malformed_host() {
+    set_ingress_globals ha.example.com '{"hostname":'
+    if buildCloudflaredConfig http_status:404 >/dev/null 2>&1; then
+        printf 'FAIL: malformed additional host was accepted\n' >&2
+        return 1
+    fi
+}
+
+# The app config mock is called indirectly by validateConfigAndSetVars.
+# shellcheck disable=SC2329
+check_failed_additional_hosts_read() {
+    TEST_CONFIG=([external_hostname]="example.com" [additional_hosts]="configured")
+    bashio::app.config() { return 1; }
+    local output status=0
+    output=$(validateConfigAndSetVars 2>&1) || status=$?
+    assert_eq 1 "${status}" "exit status"
+    assert_eq "ERROR: Unable to read configured additional_hosts." "${output}" "error"
+}
+
 check_config() {
     local yaml_fixture="$1" storage_fixture="$2" expected_url="$3"
     case_dir="$(mktemp -d)"
@@ -134,6 +182,10 @@ run_test "malformed storage uses YAML" check_config_warnings \
 run_test "complete storage skips YAML" check_config_warnings '' config-invalid.txt http-v2.json http://homeassistant:80
 run_test "null YAML TLS values" check_config config-null-tls.yaml '' http://homeassistant:8443
 run_test "custom tunnel name" check_config config-default.yaml '' http://homeassistant:8123 my-tunnel
+run_test "ingress document" check_ingress_document
+run_test "ingress without primary hostname" check_ingress_without_primary_hostname
+run_test "malformed additional host" check_ingress_rejects_malformed_host
+run_test "failed additional_hosts read" check_failed_additional_hosts_read
 
 if [[ ${TEST_FAILURES} -ne 0 ]]; then
     printf '%s test(s) failed.\n' "${TEST_FAILURES}" >&2

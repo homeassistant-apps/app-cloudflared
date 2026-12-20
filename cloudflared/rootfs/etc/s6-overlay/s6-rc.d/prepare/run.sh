@@ -163,8 +163,10 @@ validateConfigAndSetVars() {
 
     # Set and validate 'additional_hosts'
     if withSafeConfig bashio::config.has_value 'additional_hosts'; then
+        local app_config
         local additional_hosts_json
-        if ! additional_hosts_json=$(jq -c '.additional_hosts[]' <<<"$(withSafeConfig bashio::app.config)"); then
+        if ! app_config="$(withSafeConfig bashio::app.config)" ||
+            ! additional_hosts_json=$(jq -c '.additional_hosts[]' <<<"${app_config}"); then
             bashio::exit.nok "Unable to read configured additional_hosts."
         fi
         additional_hosts=()
@@ -370,62 +372,70 @@ createTunnel() {
 }
 
 # ------------------------------------------------------------------------------
+# Prints the local tunnel config as JSON. Configured values are passed to jq as
+# arguments, never as program text.
+#
+# Arguments:
+#   $1 Service for requests that match no hostname (the catch-all route)
+# ------------------------------------------------------------------------------
+buildCloudflaredConfig() {
+    local fallback_service="$1"
+
+    jq -n \
+        --arg tunnel "${tunnel_uuid}" \
+        --arg credentials_file "${data_path}/tunnel.json" \
+        --arg hostname "${external_hostname}" \
+        --arg ha_service "${ha_url}" \
+        --arg fallback_service "${fallback_service}" \
+        '{
+            tunnel: $tunnel,
+            "credentials-file": $credentials_file,
+            ingress: (
+                (if $hostname == "" then [] else [{hostname: $hostname, service: $ha_service}] end)
+                + ($ARGS.positional | map(
+                    .disableChunkedEncoding as $disable_chunked_encoding
+                    | del(.disableChunkedEncoding)
+                    | if $disable_chunked_encoding == null then .
+                      else .originRequest += {disableChunkedEncoding: $disable_chunked_encoding}
+                      end
+                ))
+                + [{service: $fallback_service}]
+                | map(.originRequest += {noTLSVerify: true})
+            )
+        }' \
+        --jsonargs "${additional_hosts[@]}"
+}
+
+# ------------------------------------------------------------------------------
 # Create Cloudflare config with variables from HA-App-Config
 # ------------------------------------------------------------------------------
 createConfig() {
     local config
+    local fallback_service
     bashio::log.trace "${FUNCNAME[0]}"
     bashio::log.info "Creating config file..."
 
-    # Add tunnel information
-    config=$(jq -rc "." <<<"{\"tunnel\":\"${tunnel_uuid}\"}")
-    config=$(jq -rc ".\"credentials-file\" += \"${data_path}/tunnel.json\"" <<<"${config}")
-
-    # Add Service for Home Assistant if 'external_hostname' is set
-    if withSafeConfig bashio::config.has_value 'external_hostname'; then
-        config=$(jq -rc ".\"ingress\" += [{\"hostname\": \"${external_hostname}\", \"service\": \"${ha_url}\"}]" <<<"${config}")
-    fi
-
-    # Check for configured additional hosts and add them if existing
-    local additional_host
-    local disableChunkedEncoding
-    for additional_host in "${additional_hosts[@]}"; do
-        # Check for originRequest configuration option: disableChunkedEncoding
-        disableChunkedEncoding=$(jq -r ". | select(.disableChunkedEncoding != null) | .disableChunkedEncoding " <<<"${additional_host}")
-        if ! [[ ${disableChunkedEncoding} == "" ]]; then
-            additional_host=$(jq -rc "del(.disableChunkedEncoding)" <<<"${additional_host}")
-            additional_host=$(jq -rc ".originRequest += {\"disableChunkedEncoding\": ${disableChunkedEncoding}}" <<<"${additional_host}")
-        fi
-
-        # Add additional_host config to ingress config
-        config=$(jq -rc ".ingress[.ingress | length ] |= . + ${additional_host}" <<<"${config}")
-    done
-
     # Check if NGINX Proxy Manager is used to finalize configuration
     if withSafeConfig bashio::config.true 'nginx_proxy_manager'; then
-
         bashio::log.warning "Running with Nginxproxymanager support, make sure the app is installed and running."
-        config=$(jq -rc ".\"ingress\" += [{\"service\": \"http://a0d7b954-nginxproxymanager:80\"}]" <<<"${config}")
+        fallback_service="http://a0d7b954-nginxproxymanager:80"
+    elif withSafeConfig bashio::config.has_value 'catch_all_service'; then
+        bashio::log.info "Running with Catch all Service"
+        fallback_service="$(withSafeConfig bashio::config 'catch_all_service')"
     else
-
-        # Check if catch all service is defined
-        if withSafeConfig bashio::config.has_value 'catch_all_service'; then
-
-            bashio::log.info "Runing with Catch all Service"
-            # Setting catch all service to defined URL
-            config=$(jq -rc --arg service "$(withSafeConfig bashio::config 'catch_all_service')" '.ingress += [{service: $service}]' <<<"${config}")
-        else
-            # Finalize config without NPM support and catch all service, sending all other requests to HTTP:404
-            config=$(jq -rc ".\"ingress\" += [{\"service\": \"http_status:404\"}]" <<<"${config}")
-        fi
+        # Send all other requests to HTTP 404
+        fallback_service="http_status:404"
     fi
 
-    # Deactivate TLS verification for all services
-    config=$(jq -rc ".ingress[].originRequest += {\"noTLSVerify\": true}" <<<"${config}")
+    if ! config=$(buildCloudflaredConfig "${fallback_service}"); then
+        bashio::exit.nok "Failed to build Cloudflare config."
+    fi
 
     # Write content of config variable to config file for cloudflared
     local default_config="/tmp/config.json"
-    jq "." <<<"${config}" >"${default_config}"
+    if ! printf '%s\n' "${config}" >"${default_config}"; then
+        bashio::exit.nok "Failed to write Cloudflare config to ${default_config}."
+    fi
 
     # Validate config using cloudflared
     bashio::log.info "Validating config file..."
