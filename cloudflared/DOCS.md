@@ -341,6 +341,61 @@ after attempting to connect to find the correct IP.**
 
 Remember to restart Home Assistant after those changes.
 
+## Troubleshooting
+
+### Tunnel connection errors
+
+Cloudflared connects to Cloudflare over QUIC by default, which uses outbound
+UDP port 7844. If UDP is blocked or unreliable, try HTTP/2 over TCP port 7844
+instead by adding this to `run_parameters`:
+
+```yaml
+run_parameters:
+  - "--protocol=http2"
+```
+
+If logs show DNS lookup failures, check that the host's DNS resolver can resolve
+Cloudflare tunnel hostnames such as `region1.v2.argotunnel.com` and
+`api.cloudflare.com`. The app waits for DNS during startup, but cannot connect
+until DNS is working.
+
+Cloudflare Error 1033 means Cloudflare cannot reach a connected tunnel
+connector. Check that the app is running, review its logs for connection or
+DNS errors, and confirm the connector is healthy in the Cloudflare dashboard.
+
+If connection errors appear limited to IPv6 edge connectivity, try forcing
+IPv4 with this `run_parameters` entry:
+
+```yaml
+run_parameters:
+  - "--edge-ip-version=4"
+```
+
+### Home Assistant loads incorrectly or shows missing resources
+
+If the Home Assistant page loads but tiles, cards, or frontend files are
+missing, first compare local access with access through the tunnel. If the
+problem only occurs through Cloudflare and the browser console shows stale or
+missing resources, purge the Cloudflare cache for the hostname. Check that no
+Cache Rule or Page Rule is caching Home Assistant responses; if needed, add a
+rule to bypass cache for the Home Assistant hostname.
+
+If desktop browsers work but Safari or the Home Assistant Companion app does
+not, test with HTTP/3 disabled in the Cloudflare dashboard. The location of this
+setting can vary with dashboard updates.
+
+If the Companion app fails while browser access works and Cloudflare Access is
+enabled, review the Access policy and identity-provider compatibility with the
+mobile app. Do not leave the hostname unprotected as a workaround; use an
+Access policy that supports the intended client.
+
+### Large transfers fail through the tunnel
+
+Cloudflare applies plan- and product-specific limits to proxied request and
+response sizes. If a backup or other large transfer fails consistently at a
+particular size, compare it with the current Cloudflare limits and test the
+same transfer locally. The app cannot increase Cloudflare's limits.
+
 ## Watchdog
 
 The app reports its health to Home Assistant every 30 seconds. It reports
