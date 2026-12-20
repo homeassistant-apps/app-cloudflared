@@ -116,6 +116,27 @@ check_tunnel_credentials_recovery() {
     data_path="${original_data_path}"
 }
 
+# cloudflared and the certificate file checks are called indirectly by
+# createCertificate.
+# shellcheck disable=SC2329
+check_certificate_login_failures() {
+    # shellcheck disable=SC2329
+    cloudflared() { return 1; }
+    local output status=0
+    output=$(createCertificate 2>&1) || status=$?
+    assert_eq 1 "${status}" "login failure exit status"
+    assert_eq "ERROR: Cloudflare login failed or was not completed. Restart the app to generate a new authorization link." "${output}" "login failure message"
+
+    # shellcheck disable=SC2329
+    cloudflared() { return 0; }
+    # shellcheck disable=SC2329
+    bashio::fs.file_exists() { return 1; }
+    status=0
+    output=$(createCertificate 2>&1) || status=$?
+    assert_eq 1 "${status}" "missing certificate exit status"
+    assert_eq "ERROR: Cloudflare login completed without an authorization certificate. Restart the app to generate a new authorization link." "${output}" "missing certificate message"
+}
+
 check_config() {
     local yaml_fixture="$1" storage_fixture="$2" expected_url="$3"
     case_dir="$(mktemp -d)"
@@ -248,6 +269,7 @@ run_test "missing IPv6 trusted proxy" check_proxy_config \
     $'http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 172.30.33.0/24' '' \
     'Home Assistant may reject Cloudflared requests. Add fd0c:ac1e:2100::/48 under HTTP server > Trusted proxies; see https://github.com/homeassistant-apps/app-cloudflared/blob/main/cloudflared/DOCS.md#http-server'
 run_test "recover existing tunnel credentials" check_tunnel_credentials_recovery
+run_test "report Cloudflare login failures" check_certificate_login_failures
 
 # The mocks are called by waitForDns.
 # shellcheck disable=SC2329
