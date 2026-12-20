@@ -37,6 +37,101 @@ runWithRetry() {
 }
 
 # ------------------------------------------------------------------------------
+# Sets ha_url, the local origin for the external_hostname route
+#
+# Home Assistant HTTP storage is preferred: once its settings map exists, it
+# decides TLS even if configuration.yaml still has certificates. YAML is parsed
+# only for values storage cannot provide; port 8123 without TLS covers the rest.
+# ------------------------------------------------------------------------------
+setHomeAssistantUrl() {
+    bashio::log.trace "${FUNCNAME[0]}"
+
+    if bashio::var.is_empty "${external_hostname}"; then
+        bashio::log.debug "No external_hostname configured, skipping check of Home Assistant port and SSL"
+        ha_url="http://homeassistant:8123"
+        return 0
+    fi
+
+    bashio::log.debug "Checking Home Assistant port and if SSL is used..."
+    local ha_config_file="${HOMEASSISTANT_CONFIG_FILE:-/homeassistant/configuration.yaml}"
+    local ha_storage_http="${HOMEASSISTANT_STORAGE_HTTP:-/homeassistant/.storage/http}"
+    local ha_port=""
+    local ha_ssl=""
+
+    if [[ -f "${ha_storage_http}" ]]; then
+        local storage_values
+        local -a storage_fields=()
+        # Prints the version, then the port and TLS state when a settings map
+        # exists: version 1 keeps it in .data, versions 2 and 3 in .data.stable.
+        if storage_values=$(jq -r '
+            (.version | tojson) as $version
+            | (if (.data | type) != "object" then null
+               elif $version == "1" then .data
+               else .data.stable
+               end) as $settings
+            | $version,
+              if ($settings | type) == "object" then
+                  ($settings.server_port | if type == "number" then tostring else "" end),
+                  ([$settings.ssl_certificate, $settings.ssl_key] | all(. != null and . != ""))
+              else
+                  "", ""
+              end
+        ' "${ha_storage_http}" 2>/dev/null); then
+            readarray -t storage_fields <<<"${storage_values}"
+            case "${storage_fields[0]}" in
+                1 | 2 | 3) ;;
+                *)
+                    bashio::log.warning "Unknown Home Assistant storage version '${storage_fields[0]}' in ${ha_storage_http}, falling back to version 2 behavior"
+                    ;;
+            esac
+
+            ha_port="${storage_fields[1]:-}"
+            ha_ssl="${storage_fields[2]:-}"
+            if [[ -n "${ha_port}" ]]; then
+                bashio::log.debug "Read Home Assistant port from ${ha_storage_http}: ${ha_port}"
+            fi
+            if [[ -n "${ha_ssl}" ]]; then
+                bashio::log.debug "Read Home Assistant SSL from ${ha_storage_http}: ${ha_ssl}"
+            fi
+        else
+            bashio::log.warning "Unable to parse Home Assistant HTTP storage at ${ha_storage_http}, falling back to ${ha_config_file}"
+        fi
+    fi
+
+    if [[ -z "${ha_port}" || -z "${ha_ssl}" ]]; then
+        local yaml_values
+        local -a yaml_fields=()
+        if yaml_values=$(yq '(.http.server_port // ""), (.http.ssl_certificate != null and .http.ssl_key != null)' "${ha_config_file}" 2>/dev/null); then
+            readarray -t yaml_fields <<<"${yaml_values}"
+            if [[ -z "${ha_port}" && -n "${yaml_fields[0]:-}" ]]; then
+                ha_port="${yaml_fields[0]}"
+                bashio::log.debug "Read Home Assistant port from ${ha_config_file}: ${ha_port}"
+            fi
+            if [[ -z "${ha_ssl}" && -n "${yaml_fields[1]:-}" ]]; then
+                ha_ssl="${yaml_fields[1]}"
+                bashio::log.debug "Read Home Assistant SSL from ${ha_config_file}: ${ha_ssl}"
+            fi
+        else
+            bashio::log.warning "Unable to parse Home Assistant configuration file at ${ha_config_file}, using defaults for settings not found in storage"
+        fi
+    fi
+
+    ha_port="${ha_port:-8123}"
+    ha_ssl="${ha_ssl:-false}"
+    bashio::log.debug "ha_port: ${ha_port}"
+    bashio::log.debug "ha_ssl: ${ha_ssl}"
+
+    local ha_protocol="http"
+    if bashio::var.true "${ha_ssl}"; then
+        ha_protocol="https"
+    fi
+    bashio::log.debug "ha_protocol: ${ha_protocol}"
+
+    ha_url="${ha_protocol}://homeassistant:${ha_port}"
+    bashio::log.debug "ha_url: ${ha_url}"
+}
+
+# ------------------------------------------------------------------------------
 # Validates configuration and sets global variables used in the script
 # ------------------------------------------------------------------------------
 validateConfigAndSetVars() {
@@ -115,98 +210,7 @@ validateConfigAndSetVars() {
     # Set other global variables
     tunnel_uuid=""
     data_path="/data"
-
-    bashio::log.debug "Checking Home Assistant port and if SSL is used..."
-    local ha_config_file="${HOMEASSISTANT_CONFIG_FILE:-/homeassistant/configuration.yaml}"
-    local ha_storage_http="${HOMEASSISTANT_STORAGE_HTTP:-/homeassistant/.storage/http}"
-    local ha_port="8123"
-    local ha_ssl="false"
-
-    if bashio::var.is_empty "${external_hostname}"; then
-        bashio::log.debug "No external_hostname configured, skipping check of Home Assistant port and SSL"
-    else
-        local ha_port_from_storage=""
-        local ha_ssl_from_storage=""
-
-        if [[ -f "${ha_storage_http}" ]]; then
-            local storage_base=".data"
-            local storage_version=""
-            storage_version=$(yq '.version' "${ha_storage_http}" 2>/dev/null || true)
-            case "${storage_version}" in
-                1)
-                    storage_base=".data"
-                    ;;
-                2)
-                    storage_base=".data.stable"
-                    ;;
-                *)
-                    bashio::log.warning "Unknown Home Assistant storage version '${storage_version}' in ${ha_storage_http}, falling back to version 2 behavior"
-                    storage_base=".data.stable"
-                    ;;
-            esac
-
-            ha_port_from_storage=$(yq "${storage_base}.server_port" "${ha_storage_http}" 2>/dev/null || true)
-            local ha_ssl_cert_from_storage=""
-            local ha_ssl_key_from_storage=""
-            local storage_is_map=""
-            storage_is_map=$(yq "${storage_base} | select(type == \"!!map\")" "${ha_storage_http}" 2>/dev/null || true)
-
-            if [[ -n "${storage_is_map}" ]]; then
-                ha_ssl_cert_from_storage=$(yq "${storage_base}.ssl_certificate" "${ha_storage_http}" 2>/dev/null || true)
-                ha_ssl_key_from_storage=$(yq "${storage_base}.ssl_key" "${ha_storage_http}" 2>/dev/null || true)
-
-                if [[ -n "${ha_ssl_cert_from_storage}" || -n "${ha_ssl_key_from_storage}" ]]; then
-                    if [[ "${ha_ssl_cert_from_storage}" != "null" && -n "${ha_ssl_cert_from_storage}" ]] && \
-                        [[ "${ha_ssl_key_from_storage}" != "null" && -n "${ha_ssl_key_from_storage}" ]]; then
-                        ha_ssl_from_storage="true"
-                        bashio::log.debug "Read Home Assistant SSL from ${ha_storage_http}: ${ha_ssl_from_storage}"
-                    else
-                        ha_ssl_from_storage="false"
-                        bashio::log.debug "Read Home Assistant SSL from ${ha_storage_http}: ${ha_ssl_from_storage}"
-                    fi
-                fi
-            fi
-
-            if [[ -n "${ha_port_from_storage}" && "${ha_port_from_storage}" != "null" ]]; then
-                ha_port="${ha_port_from_storage}"
-                bashio::log.debug "Read Home Assistant port from ${ha_storage_http}: ${ha_port}"
-            fi
-
-            if [[ "${ha_ssl_from_storage}" == "true" ]]; then
-                ha_ssl="true"
-            elif [[ "${ha_ssl_from_storage}" == "false" ]]; then
-                ha_ssl="false"
-            fi
-        fi
-
-        if yq . "${ha_config_file}" >/dev/null 2>&1; then
-            if [[ -z "${ha_port_from_storage}" || "${ha_port_from_storage}" == "null" ]]; then
-                ha_port=$(yq ".http.server_port // ${ha_port}" "${ha_config_file}")
-                bashio::log.debug "Read Home Assistant port from ${ha_config_file}: ${ha_port}"
-            fi
-
-            if [[ -z "${ha_ssl_from_storage}" || "${ha_ssl_from_storage}" == "null" ]]; then
-                ha_ssl=$(yq '.http | (has("ssl_certificate") and has("ssl_key"))' "${ha_config_file}")
-                bashio::log.debug "Read Home Assistant SSL from ${ha_config_file}: ${ha_ssl}"
-            fi
-        else
-            bashio::log.warning "Unable to parse Home Assistant configuration file at ${ha_config_file}, assuming port ${ha_port} and no SSL"
-        fi
-    fi
-
-    bashio::log.debug "ha_port: ${ha_port}"
-    bashio::log.debug "ha_ssl: ${ha_ssl}"
-
-    local ha_protocol
-    if bashio::var.true "${ha_ssl}"; then
-        ha_protocol="https"
-    else
-        ha_protocol="http"
-    fi
-    bashio::log.debug "ha_protocol: ${ha_protocol}"
-
-    ha_url="${ha_protocol}://homeassistant:${ha_port}"
-    bashio::log.debug "ha_url: ${ha_url}"
+    setHomeAssistantUrl
 
     if withSafeConfig bashio::config.has_value 'tunnel_name'; then
         tunnel_name="$(withSafeConfig bashio::config 'tunnel_name')"

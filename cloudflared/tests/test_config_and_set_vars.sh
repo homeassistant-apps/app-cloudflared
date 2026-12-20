@@ -60,6 +60,18 @@ check_config() {
     assert_eq "${4:-homeassistant}" "${tunnel_name}" "tunnel name"
 }
 
+# The warning mock is called indirectly by validateConfigAndSetVars.
+# shellcheck disable=SC2329
+check_config_warnings() {
+    local expected_warnings="$1" warnings=""
+    shift
+    bashio::log.warning() { warnings+="$*"$'\n'; }
+    check_config "$@"
+    # Paths are relative to the temporary case directory.
+    warnings="${warnings//"${case_dir}/"/}"
+    assert_eq "${expected_warnings}" "${warnings%$'\n'}" "warnings"
+}
+
 check_mock_config() {
     local config hosts
     unset TEST_APP_CONFIG
@@ -112,6 +124,15 @@ run_test "v2 HTTPS storage" check_config config-basic.yaml http-v2-ssl.json http
 run_test "YAML without storage" check_config config-basic.yaml '' https://homeassistant:443
 run_test "defaults without storage" check_config config-default.yaml '' http://homeassistant:8123
 run_test "unknown storage version" check_config config-basic.yaml http-v-1.json http://homeassistant:80
+run_test "v3 HTTPS storage" check_config_warnings '' config-default.yaml http-v3-ssl.json https://homeassistant:443
+run_test "storage settings without TLS override YAML" check_config config-basic.yaml http-v2-port-only.json http://homeassistant:80
+run_test "missing storage settings use YAML" check_config_warnings '' config-basic.yaml http-v2-no-settings.json https://homeassistant:443
+# Invalid fixtures use .txt so repository JSON and YAML linters skip them.
+run_test "malformed storage uses YAML" check_config_warnings \
+    'Unable to parse Home Assistant HTTP storage at http, falling back to configuration.yaml' \
+    config-basic.yaml http-malformed.txt https://homeassistant:443
+run_test "complete storage skips YAML" check_config_warnings '' config-invalid.txt http-v2.json http://homeassistant:80
+run_test "null YAML TLS values" check_config config-null-tls.yaml '' http://homeassistant:8443
 run_test "custom tunnel name" check_config config-default.yaml '' http://homeassistant:8123 my-tunnel
 
 if [[ ${TEST_FAILURES} -ne 0 ]]; then
