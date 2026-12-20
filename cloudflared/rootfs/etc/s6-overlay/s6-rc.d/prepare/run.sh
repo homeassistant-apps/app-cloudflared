@@ -396,6 +396,28 @@ createTunnel() {
 }
 
 # ------------------------------------------------------------------------------
+# Re-fetch credentials when a locally managed tunnel exists but its file is gone.
+# ------------------------------------------------------------------------------
+recoverTunnel() {
+    bashio::log.trace "${FUNCNAME[0]}"
+    local recovered_credentials="${data_path}/tunnel.json.recovered"
+
+    rm -f -- "${recovered_credentials}"
+    if cloudflared --origincert="${data_path}/cert.pem" tunnel token \
+        --cred-file="${recovered_credentials}" "${tunnel_name}"; then
+        if ! mv -- "${recovered_credentials}" "${data_path}/tunnel.json"; then
+            bashio::exit.nok "Failed to save recovered tunnel credentials to ${data_path}/tunnel.json."
+        fi
+        bashio::log.info "Recovered credentials for the existing tunnel '${tunnel_name}'."
+        return 0
+    fi
+
+    rm -f -- "${recovered_credentials}"
+    bashio::log.notice "Could not recover credentials for '${tunnel_name}'; attempting to create a new tunnel."
+    return 1
+}
+
+# ------------------------------------------------------------------------------
 # Prints the local tunnel config as JSON. Configured values are passed to jq as
 # arguments, never as program text.
 #
@@ -551,7 +573,11 @@ main() {
     fi
 
     if ! hasTunnel; then
-        createTunnel
+        if recoverTunnel; then
+            hasTunnel || bashio::exit.nok "Failed to verify recovered tunnel credentials."
+        else
+            createTunnel
+        fi
     fi
 
     createConfig

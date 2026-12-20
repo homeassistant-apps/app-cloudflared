@@ -88,6 +88,34 @@ check_failed_additional_hosts_read() {
     assert_eq "ERROR: Unable to read configured additional_hosts." "${output}" "error"
 }
 
+# cloudflared is called indirectly by recoverTunnel.
+# shellcheck disable=SC2329
+check_tunnel_credentials_recovery() {
+    local original_data_path="${data_path:-}" case_dir
+    case_dir="$(mktemp -d)"
+    data_path="${case_dir}"
+    tunnel_name="homeassistant"
+    cloudflared() {
+        [[ "$*" == *" tunnel token "* ]] || return 1
+        printf '{"TunnelID":"recovered-id"}\n' >"${data_path}/tunnel.json.recovered"
+    }
+
+    recoverTunnel
+    assert_eq '{"TunnelID":"recovered-id"}' "$(jq -c . "${data_path}/tunnel.json")" "recovered credentials"
+    [[ ! -e "${data_path}/tunnel.json.recovered" ]] || return 1
+
+    rm -f -- "${data_path}/tunnel.json"
+    cloudflared() { return 1; }
+    if recoverTunnel; then
+        printf 'FAIL: credential recovery unexpectedly succeeded\n' >&2
+        return 1
+    fi
+    [[ ! -e "${data_path}/tunnel.json" && ! -e "${data_path}/tunnel.json.recovered" ]] || return 1
+
+    rmdir -- "${case_dir}"
+    data_path="${original_data_path}"
+}
+
 check_config() {
     local yaml_fixture="$1" storage_fixture="$2" expected_url="$3"
     case_dir="$(mktemp -d)"
@@ -186,6 +214,7 @@ run_test "ingress document" check_ingress_document
 run_test "ingress without primary hostname" check_ingress_without_primary_hostname
 run_test "malformed additional host" check_ingress_rejects_malformed_host
 run_test "failed additional_hosts read" check_failed_additional_hosts_read
+run_test "recover existing tunnel credentials" check_tunnel_credentials_recovery
 
 # The mocks are called by waitForDns.
 # shellcheck disable=SC2329
