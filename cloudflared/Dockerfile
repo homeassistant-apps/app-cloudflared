@@ -13,8 +13,7 @@ ARG CLOUDFLARED_VERSION="2026.12.2"
 
 # Install yq and cloudflared before copying the runtime scripts, so editing
 # a script does not invalidate the dependency layer
-COPY rootfs/build.sh /build.sh
-RUN ["/build.sh"]
+RUN --mount=type=bind,source=build.sh,target=/build.sh ["/build.sh"]
 
 # Copy root filesystem
 COPY rootfs /
