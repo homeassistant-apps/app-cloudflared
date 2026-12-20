@@ -342,7 +342,8 @@ Remember to restart Home Assistant after those changes.
 
 ## Watchdog
 
-The app reports its health to Home Assistant. It is unhealthy if the tunnel
+The app reports its health to Home Assistant every 30 seconds. It reports
+itself unhealthy if the tunnel
 
 - was connected before, but has been disconnected for more than 5 minutes, or
 - has not connected within 1 hour after the app started. This leaves time for
@@ -353,11 +354,13 @@ logs show when the app becomes unhealthy and when it is healthy again.
 
 Home Assistant only acts on this if you turn on the `Watchdog` toggle on the
 app's `Info` tab. It is off by default. With the watchdog enabled, Home
-Assistant restarts the app when it is unhealthy or stops with an error.
+Assistant restarts the app when it reports itself unhealthy 3 times in a row,
+or when it stops unexpectedly.
 
-The Supervisor limits these restarts (currently to 10 within 30 minutes). If
-the app keeps failing during that time, it stays stopped until you start it
-again.
+Home Assistant limits these restarts. If the app keeps stopping right after it
+starts, Home Assistant gives up and the app stays stopped until you start it
+again. Restarts because of the health check do not reach this limit, because
+the timeouts above keep them several minutes apart.
 
 ## App Wiki
 

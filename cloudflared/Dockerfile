@@ -17,9 +17,9 @@ COPY rootfs /
 # Run the script that installs caddy and cloudflared
 RUN ["/build.sh"]
 
-# The first check runs after one interval, well within the 120 seconds the
-# Supervisor waits for the first health state on start
-HEALTHCHECK --interval=30s CMD ["/usr/bin/healthcheck"]
+# Report the first health state within seconds, the Supervisor waits for it on start
+HEALTHCHECK --start-period=30s --start-interval=5s --interval=30s \
+    CMD ["/usr/bin/healthcheck"]
 
 CMD ["/run.sh"]
 
