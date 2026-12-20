@@ -332,7 +332,8 @@ In order to do so, add the following in the `HTTP server` section under
 range of the docker network is always the same._
 
 - `Reverse proxy - Trust X-Forwarded-For`: true
-- `Reverse proxy - Add trusted proxies`: 172.30.33.0/24
+- `Reverse proxy - Add trusted proxies`: 172.30.33.0/24 and
+  fd0c:ac1e:2100::/48
 
 **If you are using non-standard hosting methods of HA (e.g. Proxmox), you
 might have to add another IP(range) here. Check your HA logs
