@@ -88,6 +88,34 @@ check_failed_additional_hosts_read() {
     assert_eq "ERROR: Unable to read configured additional_hosts." "${output}" "error"
 }
 
+# cloudflared is called indirectly by recoverTunnel.
+# shellcheck disable=SC2329
+check_tunnel_credentials_recovery() {
+    local original_data_path="${data_path:-}" case_dir
+    case_dir="$(mktemp -d)"
+    data_path="${case_dir}"
+    tunnel_name="homeassistant"
+    cloudflared() {
+        [[ "$*" == *" tunnel token "* ]] || return 1
+        printf '{"TunnelID":"recovered-id"}\n' >"${data_path}/tunnel.json.recovered"
+    }
+
+    recoverTunnel
+    assert_eq '{"TunnelID":"recovered-id"}' "$(jq -c . "${data_path}/tunnel.json")" "recovered credentials"
+    [[ ! -e "${data_path}/tunnel.json.recovered" ]] || return 1
+
+    rm -f -- "${data_path}/tunnel.json"
+    cloudflared() { return 1; }
+    if recoverTunnel; then
+        printf 'FAIL: credential recovery unexpectedly succeeded\n' >&2
+        return 1
+    fi
+    [[ ! -e "${data_path}/tunnel.json" && ! -e "${data_path}/tunnel.json.recovered" ]] || return 1
+
+    rmdir -- "${case_dir}"
+    data_path="${original_data_path}"
+}
+
 check_config() {
     local yaml_fixture="$1" storage_fixture="$2" expected_url="$3"
     case_dir="$(mktemp -d)"
@@ -219,6 +247,7 @@ run_test "storage proxy settings override YAML" check_proxy_config \
 run_test "missing IPv6 trusted proxy" check_proxy_config \
     $'http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 172.30.33.0/24' '' \
     'Home Assistant may reject Cloudflared requests. Add fd0c:ac1e:2100::/48 under HTTP server > Trusted proxies; see https://github.com/homeassistant-apps/app-cloudflared/blob/main/cloudflared/DOCS.md#http-server'
+run_test "recover existing tunnel credentials" check_tunnel_credentials_recovery
 
 # The mocks are called by waitForDns.
 # shellcheck disable=SC2329

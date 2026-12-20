@@ -49,6 +49,9 @@ empty and set `additional_hosts` as [described below](#configuration).
 
 A tunnel should now be listed in your Cloudflare Teams dashboard.
 Please review the additional configuration options below.
+If the local tunnel credentials are missing, the app attempts to retrieve them
+from Cloudflare before creating a new tunnel. This recovery requires a tunnel
+created with cloudflared 2022.3.0 or later.
 
 ### Remote tunnel app setup (advanced)
 
