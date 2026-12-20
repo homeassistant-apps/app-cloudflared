@@ -9,41 +9,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 HEALTHCHECK="${ROOT_DIR}/rootfs/usr/bin/healthcheck"
 
+# shellcheck source=./test-helpers.sh
+source "${SCRIPT_DIR}/test-helpers.sh"
 # shellcheck source=./bashio-mocks.sh
 source "${ROOT_DIR}/tests/bashio-mocks.sh"
 
-TEST_FAILURES=0
-
-assert_eq() {
-    if [[ "$1" != "$2" ]]; then
-        printf "FAIL: %s: expected '%s', got '%s'\n" "$3" "$1" "$2" >&2
-        return 1
-    fi
-}
-
-run_test() {
-    local name="$1" status
-    shift
-
-    # Calling the case in an `if` would disable errexit throughout its body.
-    set +e
-    ( set -e; "$@" )
-    status=$?
-    set -e
-
-    if [[ ${status} -eq 0 ]]; then
-        printf 'PASS: %s\n' "${name}"
-    else
-        printf 'FAIL: %s (exit %s)\n' "${name}" "${status}" >&2
-        TEST_FAILURES=$((TEST_FAILURES + 1))
-    fi
-}
-
 # Starts a case in a fresh state directory with the tunnel ready or not ready.
-# The caller is a subshell started by run_test, so the trap and exports end with it.
+# The caller is a subshell started by run_test, so the exports end with it.
 setup_case() {
-    CASE_DIR="$(mktemp -d)"
-    trap 'rm -rf -- "${CASE_DIR}"' EXIT
+    make_case_dir
     LOG_FILE="${CASE_DIR}/log"
     CURL_ARGS_FILE="${CASE_DIR}/curl-args"
     CURL_EXIT="$1"
@@ -181,9 +155,4 @@ run_test "recovery after unhealthy" check_recovery
 run_test "invalid state files are ignored" check_invalid_state_files
 run_test "ready URL matches the metrics address in run.sh" check_ready_url_matches_run_script
 
-if [[ ${TEST_FAILURES} -ne 0 ]]; then
-    printf '%s test(s) failed.\n' "${TEST_FAILURES}" >&2
-    exit 1
-fi
-
-printf 'All tests passed.\n'
+finish_tests
