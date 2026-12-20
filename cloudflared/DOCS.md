@@ -37,7 +37,7 @@ app to expose your Home Assistant instance.
 If you only want to expose other services, you can leave `external_hostname`
 empty and set `additional_hosts` as [described below](#configuration).
 
-1. Configure the `HTTP server` in your in your Home Assistant settings as
+1. Configure the `HTTP server` in your Home Assistant settings as
    [described below](#http-server)
 1. Set `external_hostname` app option to the domain/subdomain
    you want to use for remote access e.g. `ha.example.com`
@@ -55,26 +55,29 @@ Please review the additional configuration options below.
 In the following steps you will manually create a Cloudflare Tunnel in the Zero
 Trust Dashboard and provide the token to the app.
 
-1. Configure the `http` integration in to your Home Assistant config as
-   [described below](#configurationyaml)
+1. Configure the `HTTP server` in your Home Assistant settings as
+   [described below](#http-server)
 1. Create a Cloudflare Tunnel in the Cloudflare Teams dashboard following
    [this how-to][app-remote-tunnel]
 1. Set `tunnel_token` app option to your [tunnel token][create-remote-managed-tunnel]
-   (routing is managed in Cloudflare; [`run_parameters`](#option-run_parameters)
-   can still be configured in the app)
+   (routing is managed in Cloudflare; [`post_quantum`](#option-post_quantum),
+   [`run_parameters`](#option-run_parameters) and
+   [`log_level`](#option-log_level) still apply)
 1. Start the app, check the logs to confirm everything went as
    expected
 1. Access your Home Assistant via the remote URL without port e.g.
    `https://ha.example.com/`
 
-Your tunnel should now be associated with the Cloudflared app. Any
-configuration changes should be made in the Cloudflare Teams dashboard.
+Your tunnel should now be associated with the Cloudflared app. Routing changes,
+such as public hostnames and their services, must be made in the Cloudflare
+Teams dashboard.
 
 ## Configuration
 
 Routing options below apply to the local tunnel setup. For remotely managed
-tunnels, configure routing in Cloudflare. The `run_parameters` option also
-applies to remotely managed tunnels.
+tunnels, configure routing in Cloudflare. The `post_quantum`, `run_parameters`
+and `log_level` options also apply to remotely managed tunnels; all other
+options are ignored.
 
 - [`external_hostname`](#option-external_hostname)
 - [`additional_hosts`](#option-additional_hosts)
@@ -170,16 +173,17 @@ If you want to forward all requests from any hostnames not defined in the
 define a URL to forward to. For example, this can be used for reverse proxies.
 
 **Note**: _If you want to use the HA app [Nginx Proxy Manager][nginx_proxy_manager]
-as reverse proxy, you should set the flag `nginx_proxy_manager` ([see
-below](#option-nginx_proxy_manager)) and not use this option._
+as reverse proxy, set the flag `nginx_proxy_manager` ([see
+below](#option-nginx_proxy_manager)) instead. The two options are mutually
+exclusive; the app refuses to start if both are set._
 
 ```yaml
 catch_all_service: http://192.168.1.100
 ```
 
-**Note**: _This will still route your defined `external_hostname`to Home Assistant
-as well as any potential `additional_hosts` to where you defined in the config.
-Any other incoming traffic will be routed to the defined service._
+**Note**: _This will still route your defined `external_hostname` to Home
+Assistant as well as any potential `additional_hosts` to where you defined in
+the config. Any other incoming traffic will be routed to the defined service._
 
 In order to route hostnames through the tunnel, you have to create individual
 CNAME records in Cloudflare for all of them, pointing to your `external_hostname`
@@ -194,17 +198,17 @@ in Cloudflare by adding a CNAME record with `*` as name.
 If you want to use Cloudflare Tunnel with the app
 [Nginx Proxy Manager][nginx_proxy_manager], you can do so by setting this option.
 It will automatically set the catch_all_service to the internal URL of Nginx Proxy
-Manager. You do not have to add the option `catch_all_service` to your config (if
-you add it anyways, it will be ignored).
+Manager. Do not set `catch_all_service` at the same time; the two options are
+mutually exclusive and the app refuses to start if both are set.
 
 ```yaml
 nginx_proxy_manager: true
 ```
 
 **Note**: _As with `catch_all_service`, this will still route your defined
-`external_hostname`to Home Assistant as well as any potential `additional_hosts`
-to where you defined in the config. Any other incoming traffic will be routed
-to Nginx Proxy Manager._
+`external_hostname` to Home Assistant as well as any potential
+`additional_hosts` to where you defined in the config. Any other incoming
+traffic will be routed to Nginx Proxy Manager._
 
 In order to route hostnames through the tunnel, you have to create individual
 CNAME records in Cloudflare for all of them, pointing to your `external_hostname`
@@ -261,7 +265,7 @@ useful when multiple connectors run the same tunnel. The label does not change
 the tunnel name or the app's internal hostname.
 
 **Note**: _These parameters are added to the by default present parameters
-"no-autoupdate", "metrics" and "loglevel". Additionally, for a locally managed
+"no-autoupdate" and "metrics". Additionally, for a locally managed
 tunnel "origincert" and "config" are added while "token" is added
 for remote managed tunnels. You cannot override these parameters with this
 option._
@@ -284,8 +288,11 @@ The `log_level` option controls the level of log output by the app and can
 be changed to be more or less verbose, which might be useful when you are
 dealing with an unknown issue.
 
-**Note**: _If you want to change the log level of the tunnel itself you can
-use the `run_parameters` `--loglevel` option._
+**Note**: _`log_level` only affects messages from the app's own scripts. The
+log level of Cloudflared itself is set separately with the `run_parameters`
+option `--loglevel` (Cloudflared's default is `info`). For a locally managed
+tunnel, `--loglevel` also applies to the Cloudflared commands the app runs
+while setting up the tunnel._
 
 ```yaml
 log_level: debug
