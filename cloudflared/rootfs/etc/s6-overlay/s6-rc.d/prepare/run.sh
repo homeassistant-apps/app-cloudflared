@@ -14,19 +14,22 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../../../usr/lib/cloudflared-config.sh
 # Helper: Executes a command with exponential backoff retry logic
 # ------------------------------------------------------------------------------
 runWithRetry() {
-    local max_retries="${1:-4}"
+    local max_attempts="${1:-4}"
     local retry_delay="${2:-2}"
     local description="$3"
     shift 3
 
-    local attempt=1
-    while [ $attempt -le "$max_retries" ]; do
+    local attempt
+    for ((attempt = 1; attempt <= max_attempts; attempt++)); do
         if "$@"; then
             return 0
         fi
-        bashio::log.warning "Failed to ${description} (Attempt ${attempt}/${max_retries}). Retrying in ${retry_delay}s..."
-        sleep "$retry_delay"
-        attempt=$((attempt + 1))
+        if ((attempt == max_attempts)); then
+            bashio::log.warning "Failed to ${description} (Attempt ${attempt}/${max_attempts}). No attempts remain."
+            break
+        fi
+        bashio::log.warning "Failed to ${description} (Attempt ${attempt}/${max_attempts}). Retrying in ${retry_delay}s..."
+        sleep "${retry_delay}"
         retry_delay=$((retry_delay * 2))
     done
 

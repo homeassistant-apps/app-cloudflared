@@ -82,7 +82,41 @@ check_mock_config() {
     assert_eq $'{"hostname":"one.example"}\n{"hostname":"two.example"}' "${hosts}" "compact JSON objects"
 }
 
+# Mocks in this case are called indirectly by runWithRetry.
+# shellcheck disable=SC2329
+check_retry_exhaustion() {
+    local calls=0
+    local -a delays=() warnings=()
+    sleep() { delays+=("$1"); }
+    bashio::log.warning() { warnings+=("$*"); }
+    always_fail() { calls=$((calls + 1)); return 1; }
+
+    if runWithRetry 4 2 "reach Cloudflare" always_fail; then
+        printf 'FAIL: exhausted retries returned success\n' >&2
+        return 1
+    fi
+    assert_eq 4 "${calls}" "attempts"
+    assert_eq "2 4 8" "${delays[*]}" "backoff delays"
+    assert_eq 4 "${#warnings[@]}" "warning count"
+    assert_eq "Failed to reach Cloudflare (Attempt 4/4). No attempts remain." "${warnings[3]}" "final warning"
+}
+
+# Mocks in this case are called indirectly by runWithRetry.
+# shellcheck disable=SC2329
+check_retry_transient_failure() {
+    local calls=0
+    local -a delays=()
+    sleep() { delays+=("$1"); }
+    fail_twice() { calls=$((calls + 1)); ((calls > 2)); }
+
+    runWithRetry 4 2 "reach Cloudflare" fail_twice
+    assert_eq 3 "${calls}" "attempts"
+    assert_eq "2 4" "${delays[*]}" "backoff delays"
+}
+
 run_test "Bashio JSON queries" check_mock_config
+run_test "retry exhaustion skips final backoff" check_retry_exhaustion
+run_test "retry succeeds after transient failures" check_retry_transient_failure
 run_test "v1 HTTP storage" check_config config-basic.yaml http-v1.json http://homeassistant:80
 run_test "v1 HTTPS storage" check_config config-basic.yaml http-v1-ssl.json https://homeassistant:443
 run_test "v2 HTTP storage" check_config config-basic.yaml http-v2.json http://homeassistant:80
