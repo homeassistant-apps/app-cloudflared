@@ -1,0 +1,115 @@
+#!/command/with-contenv bashio
+# shellcheck shell=bash
+# ==============================================================================
+# Home Assistant App: Cloudflared
+#
+# Docker health check. The Supervisor restarts the app when it reports
+# unhealthy and the app's watchdog is enabled.
+#
+# Cloudflared's /ready endpoint fails whenever the tunnel has no connection to
+# Cloudflare. Reporting that directly would restart the app during every short
+# outage and while waiting for the first-time login, so the app is only
+# unhealthy if:
+# - the tunnel was connected once, but has been disconnected for more than
+#   HEALTHCHECK_OFFLINE_TIMEOUT seconds
+# - the tunnel has never been connected for more than HEALTHCHECK_RESTART_TIMEOUT
+#   seconds after the first health check ran
+# ==============================================================================
+
+readonly HEALTHCHECK_OFFLINE_TIMEOUT=300  # 5 minutes
+readonly HEALTHCHECK_RESTART_TIMEOUT=3600 # 1 hour
+
+# The port must match the --metrics option in run.sh
+readonly HEALTHCHECK_READY_URL="${HEALTHCHECK_READY_URL:-http://127.0.0.1:36500/ready}"
+readonly HEALTHCHECK_STATE_DIR="${HEALTHCHECK_STATE_DIR:-/run/healthcheck}"
+
+# ------------------------------------------------------------------------------
+# Helper: Prints a stored Unix timestamp, fails if it is missing or invalid
+# ------------------------------------------------------------------------------
+readTimestamp() {
+    local value=""
+    if [[ -r "${HEALTHCHECK_STATE_DIR}/$1" ]]; then
+        read -r value <"${HEALTHCHECK_STATE_DIR}/$1" || true
+    fi
+    [[ "${value}" =~ ^[0-9]+$ ]] || return 1
+    printf '%s' "${value}"
+}
+
+# ------------------------------------------------------------------------------
+# Helper: Stores a value until the container is removed
+# ------------------------------------------------------------------------------
+writeState() {
+    printf '%s' "$2" >"${HEALTHCHECK_STATE_DIR}/$1"
+}
+
+# ------------------------------------------------------------------------------
+# Helper: Succeeds if cloudflared has at least one connection to Cloudflare
+# ------------------------------------------------------------------------------
+isTunnelReady() {
+    curl --silent --fail --max-time 5 --output /dev/null "${HEALTHCHECK_READY_URL}"
+}
+
+# ------------------------------------------------------------------------------
+# Prints why the app is unhealthy, or nothing if it is healthy
+# ------------------------------------------------------------------------------
+getUnhealthyReason() {
+    local now="$1" started="$2" last_online="${3-}"
+
+    if [[ -n "${last_online}" ]]; then
+        if ((now - last_online > HEALTHCHECK_OFFLINE_TIMEOUT)); then
+            printf 'Tunnel has been disconnected for more than %s seconds' "${HEALTHCHECK_OFFLINE_TIMEOUT}"
+        fi
+    elif ((now - started > HEALTHCHECK_RESTART_TIMEOUT)); then
+        printf 'Tunnel has not connected within %s seconds after start' "${HEALTHCHECK_RESTART_TIMEOUT}"
+    fi
+}
+
+# ==============================================================================
+# RUN LOGIC
+# ------------------------------------------------------------------------------
+main() {
+    local now started last_online last_reported_state reason
+
+    mkdir -p "${HEALTHCHECK_STATE_DIR}"
+    now=$(date +"%s")
+
+    if ! started=$(readTimestamp STARTED_TIMESTAMP); then
+        started="${now}"
+        writeState STARTED_TIMESTAMP "${started}"
+    fi
+
+    if isTunnelReady; then
+        last_online="${now}"
+        writeState LAST_ONLINE_TIMESTAMP "${last_online}"
+    else
+        last_online=$(readTimestamp LAST_ONLINE_TIMESTAMP) || last_online=""
+    fi
+
+    last_reported_state=""
+    if [[ -r "${HEALTHCHECK_STATE_DIR}/LAST_REPORTED_HEALTH_STATE" ]]; then
+        read -r last_reported_state <"${HEALTHCHECK_STATE_DIR}/LAST_REPORTED_HEALTH_STATE" || true
+    fi
+
+    reason=$(getUnhealthyReason "${now}" "${started}" "${last_online}")
+
+    if [[ -n "${reason}" ]]; then
+        # Log it only once
+        if [[ "${last_reported_state}" != "UNHEALTHY" ]]; then
+            writeState LAST_REPORTED_HEALTH_STATE "UNHEALTHY"
+            bashio::log.error "App is unhealthy: ${reason}"
+        fi
+        exit 1
+    fi
+
+    if [[ "${last_reported_state}" != "HEALTHY" ]]; then
+        writeState LAST_REPORTED_HEALTH_STATE "HEALTHY"
+        bashio::log.info "App is healthy"
+    fi
+}
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    # Redirect outputs to the log (&1 and &2 are not initialized by Docker)
+    exec &>/proc/1/fd/1
+    bashio::log.reinitialize_output
+    main "$@"
+fi
