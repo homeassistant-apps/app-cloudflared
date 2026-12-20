@@ -137,6 +137,24 @@ check_certificate_login_failures() {
     assert_eq "ERROR: Cloudflare login completed without an authorization certificate. Restart the app to generate a new authorization link." "${output}" "missing certificate message"
 }
 
+# logIgnoredRoutingOptions only reads fixed option names and must not log values.
+# shellcheck disable=SC2329
+check_remote_ignored_routing_options() {
+    TEST_CONFIG=(
+        [tunnel_token]="sensitive-token"
+        [external_hostname]="ha.example.com"
+        [additional_hosts]="configured"
+        [catch_all_service]="http://private.example"
+    )
+    local warnings=""
+    # shellcheck disable=SC2329
+    bashio::log.warning() { warnings+="$*"; }
+    logIgnoredRoutingOptions
+    assert_eq \
+        "Ignoring local routing options because tunnel_token is set: external_hostname additional_hosts catch_all_service. Configure these routes in Cloudflare." \
+        "${warnings}" "remote routing warning"
+}
+
 check_config() {
     local yaml_fixture="$1" storage_fixture="$2" expected_url="$3"
     case_dir="$(mktemp -d)"
@@ -270,6 +288,7 @@ run_test "missing IPv6 trusted proxy" check_proxy_config \
     'Home Assistant may reject Cloudflared requests. Add fd0c:ac1e:2100::/48 under HTTP server > Trusted proxies; see https://github.com/homeassistant-apps/app-cloudflared/blob/main/cloudflared/DOCS.md#http-server'
 run_test "recover existing tunnel credentials" check_tunnel_credentials_recovery
 run_test "report Cloudflare login failures" check_certificate_login_failures
+run_test "list ignored remote routing options" check_remote_ignored_routing_options
 
 # The mocks are called by waitForDns.
 # shellcheck disable=SC2329
