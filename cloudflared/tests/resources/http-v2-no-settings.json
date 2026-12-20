@@ -1,0 +1,9 @@
+{
+  "version": 2,
+  "minor_version": 2,
+  "key": "http",
+  "data": {
+    "pending": null,
+    "yaml_migration_done": false
+  }
+}

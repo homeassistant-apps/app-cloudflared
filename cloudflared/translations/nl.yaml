@@ -42,8 +42,9 @@ configuration:
   tunnel_token:
     name: Cloudflare Tunnel Token
     description: >-
-      Alle andere opties wordt genegeerd wanneer deze optie is ingeschakeld.
-      Gebruik deze optie als je de tunel met het Cloudflare Dashboard
-      instelt.
+      Gebruik deze optie als je de tunnel met het Cloudflare Dashboard
+      instelt. De routering wordt dan in Cloudflare beheerd en de
+      routeringsopties worden genegeerd. Post-quantumcryptografie,
+      run-parameters en het logniveau blijven van toepassing.
 network:
   36500/tcp: Webinterface voor statistieken (36500/tcp)
