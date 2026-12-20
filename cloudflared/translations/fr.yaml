@@ -41,7 +41,9 @@ configuration:
   tunnel_token:
     name: Token du tunnel Cloudflare
     description: >-
-      Lorsque cette option est définie, toutes les autres options seront ignorées.
-      Utilisez cette option si vous avez configuré le tunnel via le tableau de bord Cloudflare.
+      Utilisez cette option si vous avez configuré le tunnel via le tableau de
+      bord Cloudflare. Le routage est alors géré dans Cloudflare et les options
+      de routage sont ignorées. La cryptographie post-quantique, les paramètres
+      d'exécution et le niveau de journalisation restent appliqués.
 network:
   36500/tcp: Interface web des métriques (36500/tcp)

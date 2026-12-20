@@ -40,7 +40,9 @@ configuration:
   tunnel_token:
     name: Token do túnel Cloudflare
     description: >-
-      Quando esta opção estiver definida, todas as outras opções serão ignoradas.
-      Utilize esta opção se tiver configurado o túnel através do Painel da Cloudflare.
+      Utilize esta opção se tiver configurado o túnel através do Painel da
+      Cloudflare. O encaminhamento passa a ser gerido na Cloudflare e as opções
+      de encaminhamento são ignoradas. A criptografia pós-quântica, os
+      parâmetros de execução e o nível de logging continuam a aplicar-se.
 network:
   36500/tcp: Interface web para as métricas (36500/tcp)
