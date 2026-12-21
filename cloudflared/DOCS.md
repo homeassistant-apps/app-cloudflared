@@ -44,11 +44,16 @@ empty and set `additional_hosts` as [described below](#configuration).
 1. Start the app (this will overwrite any existing DNS entries matching
    `external_hostname` or `additional_hosts`)
 1. Paste the URL from the app logs in a new tab to authenticate with Cloudflare
+   If login fails or does not produce a certificate, restart the app to get a
+   new authorization link.
 1. Access your Home Assistant via the remote URL without port e.g.
    `https://ha.example.com/`
 
 A tunnel should now be listed in your Cloudflare Teams dashboard.
 Please review the additional configuration options below.
+If the local tunnel credentials are missing, the app attempts to retrieve them
+from Cloudflare before creating a new tunnel. This recovery requires a tunnel
+created with cloudflared 2022.3.0 or later.
 
 ### Remote tunnel app setup (advanced)
 
@@ -335,6 +340,10 @@ range of the docker network is always the same._
 - `Reverse proxy - Trust X-Forwarded-For`: true
 - `Reverse proxy - Add trusted proxies`: 172.30.33.0/24 and
   fd0c:ac1e:2100::/48
+
+On startup, the app checks these settings and warns if either requirement is
+missing. Home Assistant's stored HTTP settings take precedence over
+`configuration.yaml`.
 
 **If you are using non-standard hosting methods of HA (e.g. Proxmox), you
 might have to add another IP(range) here. Check your HA logs

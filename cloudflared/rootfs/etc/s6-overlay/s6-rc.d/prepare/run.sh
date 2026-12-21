@@ -132,6 +132,75 @@ setHomeAssistantUrl() {
 }
 
 # ------------------------------------------------------------------------------
+# Warn when Home Assistant is not configured to accept requests from a proxy.
+# Storage is authoritative after Home Assistant migrates HTTP settings from YAML.
+# ------------------------------------------------------------------------------
+checkHomeAssistantProxyConfig() {
+    bashio::log.trace "${FUNCNAME[0]}"
+
+    local ha_config_file="${HOMEASSISTANT_CONFIG_FILE:-/homeassistant/configuration.yaml}"
+    local ha_storage_http="${HOMEASSISTANT_STORAGE_HTTP:-/homeassistant/.storage/http}"
+    local proxy_values=""
+
+    if [[ -f "${ha_storage_http}" ]]; then
+        if proxy_values=$(jq -r '
+            (.version | tojson) as $version
+            | (if (.data | type) != "object" then null
+               elif $version == "1" then .data
+               else .data.stable
+               end) as $settings
+            | if ($settings | type) == "object" then
+                  [
+                      ($settings.use_x_forwarded_for == true),
+                      (($settings.trusted_proxies // []) |
+                          if type == "array" then any(. == "172.30.33.0/24") else false end),
+                      (($settings.trusted_proxies // []) |
+                          if type == "array" then any(. == "fd0c:ac1e:2100::/48") else false end)
+                  ] | @tsv
+              else
+                  empty
+              end
+        ' "${ha_storage_http}" 2>/dev/null) && [[ -n "${proxy_values}" ]]; then
+            :
+        else
+            proxy_values=""
+        fi
+    fi
+
+    if [[ -z "${proxy_values}" && -f "${ha_config_file}" ]]; then
+        if ! proxy_values=$(yq -o=json '.' "${ha_config_file}" 2>/dev/null |
+            jq -r '
+                (.http // {}) as $http
+                | [
+                    ($http.use_x_forwarded_for == true),
+                    (($http.trusted_proxies // []) |
+                        if type == "array" then any(. == "172.30.33.0/24") else false end),
+                    (($http.trusted_proxies // []) |
+                        if type == "array" then any(. == "fd0c:ac1e:2100::/48") else false end)
+                ] | @tsv
+            '); then
+            return 0
+        fi
+    fi
+
+    [[ -n "${proxy_values}" ]] || return 0
+
+    local use_x_forwarded_for trusted_ipv4 trusted_ipv6
+    IFS=$'\t' read -r use_x_forwarded_for trusted_ipv4 trusted_ipv6 <<<"${proxy_values}"
+
+    if [[ "${use_x_forwarded_for}" != "true" ]]; then
+        bashio::log.warning "Home Assistant is not configured to trust reverse proxies. Enable Trust X-Forwarded-For under HTTP server settings; see https://github.com/homeassistant-apps/app-cloudflared/blob/main/cloudflared/DOCS.md#http-server"
+    fi
+
+    local -a missing_proxies=()
+    [[ "${trusted_ipv4}" == "true" ]] || missing_proxies+=("172.30.33.0/24")
+    [[ "${trusted_ipv6}" == "true" ]] || missing_proxies+=("fd0c:ac1e:2100::/48")
+    if ((${#missing_proxies[@]} > 0)); then
+        bashio::log.warning "Home Assistant may reject Cloudflared requests. Add ${missing_proxies[*]} under HTTP server > Trusted proxies; see https://github.com/homeassistant-apps/app-cloudflared/blob/main/cloudflared/DOCS.md#http-server"
+    fi
+}
+
+# ------------------------------------------------------------------------------
 # Validates configuration and sets global variables used in the script
 # ------------------------------------------------------------------------------
 validateConfigAndSetVars() {
@@ -318,9 +387,15 @@ createCertificate() {
     bashio::log.notice
     bashio::log.notice "Please follow the Cloudflare Auth-Steps:"
     bashio::log.notice
-    cloudflared tunnel login
+    if ! cloudflared tunnel login; then
+        bashio::exit.nok "Cloudflare login failed or was not completed. Restart the app to generate a new authorization link."
+    fi
 
-    bashio::log.info "Authentication successfull, moving auth file to the '${data_path}' folder"
+    if ! bashio::fs.file_exists /root/.cloudflared/cert.pem; then
+        bashio::exit.nok "Cloudflare login completed without an authorization certificate. Restart the app to generate a new authorization link."
+    fi
+
+    bashio::log.info "Cloudflare authentication succeeded; moving the certificate to '${data_path}'."
 
     mv /root/.cloudflared/cert.pem "${data_path}/cert.pem" || bashio::exit.nok "Failed to move auth file"
 
@@ -412,6 +487,28 @@ logIgnoredRoutingOptions() {
     if ((${#ignored_options[@]} > 0)); then
         bashio::log.warning "Ignoring local routing options because tunnel_token is set: ${ignored_options[*]}. Configure these routes in Cloudflare."
     fi
+}
+
+# ------------------------------------------------------------------------------
+# Re-fetch credentials when a locally managed tunnel exists but its file is gone.
+# ------------------------------------------------------------------------------
+recoverTunnel() {
+    bashio::log.trace "${FUNCNAME[0]}"
+    local recovered_credentials="${data_path}/tunnel.json.recovered"
+
+    rm -f -- "${recovered_credentials}"
+    if cloudflared --origincert="${data_path}/cert.pem" tunnel token \
+        --cred-file="${recovered_credentials}" "${tunnel_name}"; then
+        if ! mv -- "${recovered_credentials}" "${data_path}/tunnel.json"; then
+            bashio::exit.nok "Failed to save recovered tunnel credentials to ${data_path}/tunnel.json."
+        fi
+        bashio::log.info "Recovered credentials for the existing tunnel '${tunnel_name}'."
+        return 0
+    fi
+
+    rm -f -- "${recovered_credentials}"
+    bashio::log.notice "Could not recover credentials for '${tunnel_name}'; attempting to create a new tunnel."
+    return 1
 }
 
 # ------------------------------------------------------------------------------
@@ -553,6 +650,11 @@ main() {
         checkConnectivity
     fi
 
+    if withSafeConfig bashio::config.has_value 'tunnel_token' ||
+        withSafeConfig bashio::config.has_value 'external_hostname'; then
+        checkHomeAssistantProxyConfig
+    fi
+
     # Run service with tunnel token without creating config
     if withSafeConfig bashio::config.has_value 'tunnel_token'; then
         waitForDns
@@ -571,7 +673,11 @@ main() {
     fi
 
     if ! hasTunnel; then
-        createTunnel
+        if recoverTunnel; then
+            hasTunnel || bashio::exit.nok "Failed to verify recovered tunnel credentials."
+        else
+            createTunnel
+        fi
     fi
 
     createConfig
