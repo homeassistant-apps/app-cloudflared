@@ -47,6 +47,23 @@ docker run --rm --entrypoint bash -v "$PWD:/work:ro" -w /work \
 On amd64, use `--platform linux/amd64 --build-arg BUILD_ARCH=amd64`.
 CI runs the integration tests in both architecture images.
 
+## Writing shell tests
+
+Add cases to the suite that covers the script you change. Each suite sources
+`cloudflared/tests/test-helpers.sh`, which provides:
+
+- `run_test name command...` runs one case in a subshell with `errexit` on, so
+  mocks, globals and traps defined by a case end with it.
+- `assert_eq expected actual description` compares two strings. Compare arrays
+  with `"${array[*]@Q}"`.
+- `fail message` stops the current case.
+- `make_case_dir` creates `CASE_DIR`, a temporary directory removed after the
+  case.
+- `finish_tests` prints the result and fails the suite if any case failed.
+
+The unit suites replace Bashio with `cloudflared/tests/bashio-mocks.sh` and
+mock commands such as `cloudflared` or `getent` as shell functions inside a case.
+
 ## Running ShellCheck
 
 Run from the repository root using the same per-file checks as CI. The `-x`
