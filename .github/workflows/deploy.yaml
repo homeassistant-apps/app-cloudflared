@@ -12,15 +12,44 @@ on:
     types:
       - completed
 concurrency:
-  group: deploy
+  # Only runs that publish share the queue, so a skipped run cannot replace a
+  # pending deploy. Keep this condition in sync with jobs.information.if.
+  group: >-
+    ${{
+      (
+        github.event_name == 'release'
+        || (
+          github.event_name == 'workflow_run'
+          && github.event.workflow_run.conclusion == 'success'
+          && (
+            github.event.workflow_run.event == 'push'
+            || github.event.workflow_run.event == 'workflow_dispatch'
+          )
+          && github.event.workflow_run.head_branch == 'main'
+          && github.event.workflow_run.head_repository.full_name == github.repository
+          && github.event.workflow_run.head_sha == github.sha
+        )
+      )
+      && 'deploy'
+      || format('deploy-skipped-{0}', github.run_id)
+    }}
 
 jobs:
   information:
+    # Edge builds publish github.sha, the tip of main when CI finished. Only
+    # publish when that is the commit CI tested; otherwise a newer CI run will.
     if: |
       github.event_name == 'release'
       || (
         github.event_name == 'workflow_run'
         && github.event.workflow_run.conclusion == 'success'
+        && (
+          github.event.workflow_run.event == 'push'
+          || github.event.workflow_run.event == 'workflow_dispatch'
+        )
+        && github.event.workflow_run.head_branch == 'main'
+        && github.event.workflow_run.head_repository.full_name == github.repository
+        && github.event.workflow_run.head_sha == github.sha
       )
     name: ℹ️ Gather app information
     runs-on: ubuntu-latest
@@ -92,7 +121,9 @@ jobs:
       - name: 🚀 Build
         uses: docker/build-push-action@v7.4.0
         with:
-          load: true
+          push: true
+          # Keep publishing a single image manifest per tag, as before.
+          provenance: false
           # yamllint disable rule:line-length
           tags: |
             ghcr.io/${{ github.repository_owner }}/${{ needs.information.outputs.slug }}/${{ matrix.architecture }}:${{ needs.information.outputs.environment }}
@@ -111,14 +142,6 @@ jobs:
             BUILD_REF=${{ github.sha }}
             BUILD_REPOSITORY=${{ github.repository }}
             BUILD_VERSION=${{ needs.information.outputs.version }}
-      # yamllint disable rule:line-length
-      - name: 🚀 Push
-        run: |
-          docker push \
-            "ghcr.io/${{ github.repository_owner }}/${{ needs.information.outputs.slug }}/${{ matrix.architecture }}:${{ needs.information.outputs.environment }}"
-          docker push \
-            "ghcr.io/${{ github.repository_owner }}/${{ needs.information.outputs.slug }}/${{ matrix.architecture }}:${{ needs.information.outputs.version }}"
-      # yamllint enable rule:line-length
   publish-edge:
     name: 📢 Publish to edge repository
     if: needs.information.outputs.environment == 'edge'
