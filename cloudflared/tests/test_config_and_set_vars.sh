@@ -8,37 +8,12 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
+# shellcheck source=./test-helpers.sh
+source "${SCRIPT_DIR}/test-helpers.sh"
 # shellcheck source=./bashio-mocks.sh
 source "${ROOT_DIR}/tests/bashio-mocks.sh"
 # shellcheck source=../rootfs/etc/s6-overlay/s6-rc.d/prepare/run.sh
 source "${ROOT_DIR}/rootfs/etc/s6-overlay/s6-rc.d/prepare/run.sh"
-
-TEST_FAILURES=0
-
-assert_eq() {
-    if [[ "$1" != "$2" ]]; then
-        printf "FAIL: %s: expected '%s', got '%s'\n" "$3" "$1" "$2" >&2
-        return 1
-    fi
-}
-
-run_test() {
-    local name="$1" status
-    shift
-
-    # Calling the case in an `if` would disable errexit throughout its body.
-    set +e
-    ( set -e; "$@" )
-    status=$?
-    set -e
-
-    if [[ ${status} -eq 0 ]]; then
-        printf 'PASS: %s\n' "${name}"
-    else
-        printf 'FAIL: %s (exit %s)\n' "${name}" "${status}" >&2
-        TEST_FAILURES=$((TEST_FAILURES + 1))
-    fi
-}
 
 set_ingress_globals() {
     tunnel_uuid="tunnel-id"
@@ -72,8 +47,7 @@ check_ingress_without_primary_hostname() {
 check_ingress_rejects_malformed_host() {
     set_ingress_globals ha.example.com '{"hostname":'
     if buildCloudflaredConfig http_status:404 >/dev/null 2>&1; then
-        printf 'FAIL: malformed additional host was accepted\n' >&2
-        return 1
+        fail "malformed additional host was accepted"
     fi
 }
 
@@ -130,9 +104,8 @@ check_certificate_login_failures() {
 # cloudflared is called indirectly by recoverTunnel.
 # shellcheck disable=SC2329
 check_tunnel_credentials_recovery() {
-    local original_data_path="${data_path:-}" case_dir
-    case_dir="$(mktemp -d)"
-    data_path="${case_dir}"
+    make_case_dir
+    data_path="${CASE_DIR}"
     tunnel_name="homeassistant"
     cloudflared() {
         [[ "$*" == *" tunnel token "* ]] || return 1
@@ -146,21 +119,16 @@ check_tunnel_credentials_recovery() {
     rm -f -- "${data_path}/tunnel.json"
     cloudflared() { return 1; }
     if recoverTunnel; then
-        printf 'FAIL: credential recovery unexpectedly succeeded\n' >&2
-        return 1
+        fail "credential recovery unexpectedly succeeded"
     fi
     [[ ! -e "${data_path}/tunnel.json" && ! -e "${data_path}/tunnel.json.recovered" ]] || return 1
-
-    rmdir -- "${case_dir}"
-    data_path="${original_data_path}"
 }
 
 check_config() {
     local yaml_fixture="$1" storage_fixture="$2" expected_url="$3"
-    case_dir="$(mktemp -d)"
-    export HOMEASSISTANT_CONFIG_FILE="${case_dir}/configuration.yaml"
-    export HOMEASSISTANT_STORAGE_HTTP="${case_dir}/http"
-    trap 'rm -f -- "${case_dir}/configuration.yaml" "${case_dir}/http"; rmdir -- "${case_dir}"' EXIT
+    make_case_dir
+    export HOMEASSISTANT_CONFIG_FILE="${CASE_DIR}/configuration.yaml"
+    export HOMEASSISTANT_STORAGE_HTTP="${CASE_DIR}/http"
     cp "${SCRIPT_DIR}/resources/${yaml_fixture}" "${HOMEASSISTANT_CONFIG_FILE}"
     if [[ -n "${storage_fixture}" ]]; then
         cp "${SCRIPT_DIR}/resources/${storage_fixture}" "${HOMEASSISTANT_STORAGE_HTTP}"
@@ -183,16 +151,15 @@ check_config_warnings() {
     bashio::log.warning() { warnings+="$*"$'\n'; }
     check_config "$@"
     # Paths are relative to the temporary case directory.
-    warnings="${warnings//"${case_dir}/"/}"
+    warnings="${warnings//"${CASE_DIR}/"/}"
     assert_eq "${expected_warnings}" "${warnings%$'\n'}" "warnings"
 }
 
 check_proxy_config() {
-    local yaml_config="$1" storage_config="$2" expected_warnings="$3"
-    local case_dir output
-    case_dir="$(mktemp -d)"
-    export HOMEASSISTANT_CONFIG_FILE="${case_dir}/configuration.yaml"
-    export HOMEASSISTANT_STORAGE_HTTP="${case_dir}/http"
+    local yaml_config="$1" storage_config="$2" expected_warnings="$3" output
+    make_case_dir
+    export HOMEASSISTANT_CONFIG_FILE="${CASE_DIR}/configuration.yaml"
+    export HOMEASSISTANT_STORAGE_HTTP="${CASE_DIR}/http"
     printf '%s\n' "${yaml_config}" >"${HOMEASSISTANT_CONFIG_FILE}"
     if [[ -n "${storage_config}" ]]; then
         printf '%s\n' "${storage_config}" >"${HOMEASSISTANT_STORAGE_HTTP}"
@@ -205,8 +172,6 @@ check_proxy_config() {
     checkHomeAssistantProxyConfig
     output="$(printf '%s\n' "${warnings[@]}")"
     assert_eq "${expected_warnings}" "${output}" "proxy warnings"
-    rm -f -- "${HOMEASSISTANT_CONFIG_FILE}" "${HOMEASSISTANT_STORAGE_HTTP}"
-    rmdir -- "${case_dir}"
 }
 
 check_mock_config() {
@@ -229,8 +194,7 @@ check_retry_exhaustion() {
     always_fail() { calls=$((calls + 1)); return 1; }
 
     if runWithRetry 4 2 "reach Cloudflare" always_fail; then
-        printf 'FAIL: exhausted retries returned success\n' >&2
-        return 1
+        fail "exhausted retries returned success"
     fi
     assert_eq 4 "${calls}" "attempts"
     assert_eq "2 4 8" "${delays[*]}" "backoff delays"
@@ -249,6 +213,23 @@ check_retry_transient_failure() {
     runWithRetry 4 2 "reach Cloudflare" fail_twice
     assert_eq 3 "${calls}" "attempts"
     assert_eq "2 4" "${delays[*]}" "backoff delays"
+}
+
+# The mocks are called by waitForDns.
+# shellcheck disable=SC2329
+check_wait_for_dns() {
+    local resolvable_host="$1" wait_cycles="$2" expected_warnings="$3" expected_infos="$4"
+    local sleep_count=0 warning_count=0 info_count=0
+
+    getent() { (( sleep_count >= wait_cycles )) && [[ "$2" == "${resolvable_host}" ]]; }
+    sleep() { sleep_count=$((sleep_count + 1)); SECONDS=$((SECONDS + $1)); }
+    bashio::log.warning() { warning_count=$((warning_count + 1)); }
+    bashio::log.info() { info_count=$((info_count + 1)); }
+
+    waitForDns
+    assert_eq "${wait_cycles}" "${sleep_count}" "wait cycles"
+    assert_eq "${expected_warnings}" "${warning_count}" "warnings"
+    assert_eq "${expected_infos}" "${info_count}" "info messages"
 }
 
 run_test "Bashio JSON queries" check_mock_config
@@ -290,30 +271,8 @@ run_test "missing IPv6 trusted proxy" check_proxy_config \
     $'http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 172.30.33.0/24' '' \
     'Home Assistant may reject Cloudflared requests. Add fd0c:ac1e:2100::/48 under HTTP server > Trusted proxies; see https://github.com/homeassistant-apps/app-cloudflared/blob/main/cloudflared/DOCS.md#http-server'
 
-# The mocks are called by waitForDns.
-# shellcheck disable=SC2329
-check_wait_for_dns() {
-    local resolvable_host="$1" wait_cycles="$2" expected_warnings="$3" expected_infos="$4"
-    local sleep_count=0 warning_count=0 info_count=0
-
-    getent() { (( sleep_count >= wait_cycles )) && [[ "$2" == "${resolvable_host}" ]]; }
-    sleep() { sleep_count=$((sleep_count + 1)); SECONDS=$((SECONDS + $1)); }
-    bashio::log.warning() { warning_count=$((warning_count + 1)); }
-    bashio::log.info() { info_count=$((info_count + 1)); }
-
-    waitForDns
-    assert_eq "${wait_cycles}" "${sleep_count}" "wait cycles"
-    assert_eq "${expected_warnings}" "${warning_count}" "warnings"
-    assert_eq "${expected_infos}" "${info_count}" "info messages"
-}
-
 run_test "DNS ready" check_wait_for_dns region1.v2.argotunnel.com 0 0 0
 run_test "DNS ready for API only" check_wait_for_dns api.cloudflare.com 0 0 0
 run_test "DNS ready after 65s" check_wait_for_dns region1.v2.argotunnel.com 13 2 1
 
-if [[ ${TEST_FAILURES} -ne 0 ]]; then
-    printf '%s test(s) failed.\n' "${TEST_FAILURES}" >&2
-    exit 1
-fi
-
-printf 'All tests passed.\n'
+finish_tests

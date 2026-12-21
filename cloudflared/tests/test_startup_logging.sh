@@ -18,13 +18,10 @@ CACHE_DIR="${TEST_DIR}/cache"
 mkdir "${CACHE_DIR}"
 trap 'rm -f -- "${TEST_DIR}/startup.log" "${TEST_DIR}/tunnel.json" "${CACHE_DIR}/addons.self.options.config.cache" /tmp/config.json; rmdir -- "${CACHE_DIR}" "${TEST_DIR}"' EXIT
 
+# shellcheck source=./test-helpers.sh
+source "${SCRIPT_DIR}/test-helpers.sh"
 source /usr/lib/bashio/bashio.sh
 source "${ROOT_DIR}/rootfs/etc/s6-overlay/s6-rc.d/prepare/run.sh"
-
-fail() {
-    printf 'FAIL: %s\n' "$*" >&2
-    exit 1
-}
 
 # Keep the real API, cache, config and logging helpers; replace network transport.
 curl() {
@@ -107,10 +104,7 @@ for level in info debug trace; do
                 # shellcheck disable=SC2329
                 exec() { TEST_COMMAND_ARGS=("$@"); }
                 source "${ROOT_DIR}/rootfs/run.sh"
-                [[ ${#TEST_COMMAND_ARGS[@]} -eq ${#expected_args[@]} ]] || fail "Launch argument count changed"
-                for ((i = 0; i < ${#expected_args[@]}; i++)); do
-                    [[ "${TEST_COMMAND_ARGS[i]}" == "${expected_args[i]}" ]] || fail "Launch argument ${i} changed"
-                done
+                assert_eq "${expected_args[*]@Q}" "${TEST_COMMAND_ARGS[*]@Q}" "launch arguments"
             fi
 
             [[ "${__BASHIO_LOG_LEVEL}" == "${expected_log_level}" ]] || fail "App log level was changed"
