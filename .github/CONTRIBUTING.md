@@ -54,6 +54,7 @@ option follows the shared sourced helpers.
 
 ```shell
 git ls-files -z '*.sh' | xargs -0 -n 1 shellcheck -s bash -x
+shellcheck -s bash -x cloudflared/rootfs/usr/bin/healthcheck
 ```
 
 ## Pull request process
