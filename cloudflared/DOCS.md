@@ -44,6 +44,8 @@ empty and set `additional_hosts` as [described below](#configuration).
 1. Start the app (this will overwrite any existing DNS entries matching
    `external_hostname` or `additional_hosts`)
 1. Paste the URL from the app logs in a new tab to authenticate with Cloudflare
+   If login fails or does not produce a certificate, restart the app to get a
+   new authorization link.
 1. Access your Home Assistant via the remote URL without port e.g.
    `https://ha.example.com/`
 

@@ -88,6 +88,27 @@ check_failed_additional_hosts_read() {
     assert_eq "ERROR: Unable to read configured additional_hosts." "${output}" "error"
 }
 
+# cloudflared and the certificate file checks are called indirectly by
+# createCertificate.
+# shellcheck disable=SC2329
+check_certificate_login_failures() {
+    # shellcheck disable=SC2329
+    cloudflared() { return 1; }
+    local output status=0
+    output=$(createCertificate 2>&1) || status=$?
+    assert_eq 1 "${status}" "login failure exit status"
+    assert_eq "ERROR: Cloudflare login failed or was not completed. Restart the app to generate a new authorization link." "${output}" "login failure message"
+
+    # shellcheck disable=SC2329
+    cloudflared() { return 0; }
+    # shellcheck disable=SC2329
+    bashio::fs.file_exists() { return 1; }
+    status=0
+    output=$(createCertificate 2>&1) || status=$?
+    assert_eq 1 "${status}" "missing certificate exit status"
+    assert_eq "ERROR: Cloudflare login completed without an authorization certificate. Restart the app to generate a new authorization link." "${output}" "missing certificate message"
+}
+
 # cloudflared is called indirectly by recoverTunnel.
 # shellcheck disable=SC2329
 check_tunnel_credentials_recovery() {
@@ -236,6 +257,7 @@ run_test "ingress document" check_ingress_document
 run_test "ingress without primary hostname" check_ingress_without_primary_hostname
 run_test "malformed additional host" check_ingress_rejects_malformed_host
 run_test "failed additional_hosts read" check_failed_additional_hosts_read
+run_test "report Cloudflare login failures" check_certificate_login_failures
 run_test "recover existing tunnel credentials" check_tunnel_credentials_recovery
 run_test "valid YAML proxy settings" check_proxy_config \
     $'http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 172.30.33.0/24\n    - fd0c:ac1e:2100::/48' '' ''

@@ -387,9 +387,15 @@ createCertificate() {
     bashio::log.notice
     bashio::log.notice "Please follow the Cloudflare Auth-Steps:"
     bashio::log.notice
-    cloudflared tunnel login
+    if ! cloudflared tunnel login; then
+        bashio::exit.nok "Cloudflare login failed or was not completed. Restart the app to generate a new authorization link."
+    fi
 
-    bashio::log.info "Authentication successfull, moving auth file to the '${data_path}' folder"
+    if ! bashio::fs.file_exists /root/.cloudflared/cert.pem; then
+        bashio::exit.nok "Cloudflare login completed without an authorization certificate. Restart the app to generate a new authorization link."
+    fi
+
+    bashio::log.info "Cloudflare authentication succeeded; moving the certificate to '${data_path}'."
 
     mv /root/.cloudflared/cert.pem "${data_path}/cert.pem" || bashio::exit.nok "Failed to move auth file"
 
