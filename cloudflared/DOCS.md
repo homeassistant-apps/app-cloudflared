@@ -75,7 +75,8 @@ Trust Dashboard and provide the token to the app.
 
 Your tunnel should now be associated with the Cloudflared app. Routing changes,
 such as public hostnames and their services, must be made in the Cloudflare
-Teams dashboard.
+Teams dashboard. If local routing options are also set, the app warns which
+options it ignores; no option values are included in the warning.
 
 ## Configuration
 

@@ -88,6 +88,24 @@ check_failed_additional_hosts_read() {
     assert_eq "ERROR: Unable to read configured additional_hosts." "${output}" "error"
 }
 
+# logIgnoredRoutingOptions only reads fixed option names and must not log values.
+# shellcheck disable=SC2329
+check_remote_ignored_routing_options() {
+    TEST_CONFIG=(
+        [tunnel_token]="sensitive-token"
+        [external_hostname]="ha.example.com"
+        [additional_hosts]="configured"
+        [catch_all_service]="http://private.example"
+    )
+    local warnings=""
+    # shellcheck disable=SC2329
+    bashio::log.warning() { warnings+="$*"; }
+    logIgnoredRoutingOptions
+    assert_eq \
+        "Ignoring local routing options because tunnel_token is set: external_hostname additional_hosts catch_all_service. Configure these routes in Cloudflare." \
+        "${warnings}" "remote routing warning"
+}
+
 # cloudflared and the certificate file checks are called indirectly by
 # createCertificate.
 # shellcheck disable=SC2329
@@ -257,6 +275,7 @@ run_test "ingress document" check_ingress_document
 run_test "ingress without primary hostname" check_ingress_without_primary_hostname
 run_test "malformed additional host" check_ingress_rejects_malformed_host
 run_test "failed additional_hosts read" check_failed_additional_hosts_read
+run_test "list ignored remote routing options" check_remote_ignored_routing_options
 run_test "report Cloudflare login failures" check_certificate_login_failures
 run_test "recover existing tunnel credentials" check_tunnel_credentials_recovery
 run_test "valid YAML proxy settings" check_proxy_config \

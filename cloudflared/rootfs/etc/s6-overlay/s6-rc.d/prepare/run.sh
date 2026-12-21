@@ -471,6 +471,25 @@ createTunnel() {
 }
 
 # ------------------------------------------------------------------------------
+# Identify routing options that cannot be applied to a remote-managed tunnel.
+# ------------------------------------------------------------------------------
+logIgnoredRoutingOptions() {
+    bashio::log.trace "${FUNCNAME[0]}"
+    local -a ignored_options=()
+    local option
+
+    for option in external_hostname additional_hosts tunnel_name catch_all_service nginx_proxy_manager; do
+        if withSafeConfig bashio::config.has_value "${option}"; then
+            ignored_options+=("${option}")
+        fi
+    done
+
+    if ((${#ignored_options[@]} > 0)); then
+        bashio::log.warning "Ignoring local routing options because tunnel_token is set: ${ignored_options[*]}. Configure these routes in Cloudflare."
+    fi
+}
+
+# ------------------------------------------------------------------------------
 # Re-fetch credentials when a locally managed tunnel exists but its file is gone.
 # ------------------------------------------------------------------------------
 recoverTunnel() {
@@ -641,6 +660,7 @@ main() {
         waitForDns
         bashio::log.info "Using Cloudflare Remote Management Tunnel"
         bashio::log.info "Routing options are ignored; post_quantum, run_parameters and log_level still apply."
+        logIgnoredRoutingOptions
         bashio::exit.ok
     fi
 
