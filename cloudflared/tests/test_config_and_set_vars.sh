@@ -109,6 +109,34 @@ check_certificate_login_failures() {
     assert_eq "ERROR: Cloudflare login completed without an authorization certificate. Restart the app to generate a new authorization link." "${output}" "missing certificate message"
 }
 
+# cloudflared is called indirectly by recoverTunnel.
+# shellcheck disable=SC2329
+check_tunnel_credentials_recovery() {
+    local original_data_path="${data_path:-}" case_dir
+    case_dir="$(mktemp -d)"
+    data_path="${case_dir}"
+    tunnel_name="homeassistant"
+    cloudflared() {
+        [[ "$*" == *" tunnel token "* ]] || return 1
+        printf '{"TunnelID":"recovered-id"}\n' >"${data_path}/tunnel.json.recovered"
+    }
+
+    recoverTunnel
+    assert_eq '{"TunnelID":"recovered-id"}' "$(jq -c . "${data_path}/tunnel.json")" "recovered credentials"
+    [[ ! -e "${data_path}/tunnel.json.recovered" ]] || return 1
+
+    rm -f -- "${data_path}/tunnel.json"
+    cloudflared() { return 1; }
+    if recoverTunnel; then
+        printf 'FAIL: credential recovery unexpectedly succeeded\n' >&2
+        return 1
+    fi
+    [[ ! -e "${data_path}/tunnel.json" && ! -e "${data_path}/tunnel.json.recovered" ]] || return 1
+
+    rmdir -- "${case_dir}"
+    data_path="${original_data_path}"
+}
+
 check_config() {
     local yaml_fixture="$1" storage_fixture="$2" expected_url="$3"
     case_dir="$(mktemp -d)"
@@ -139,6 +167,28 @@ check_config_warnings() {
     # Paths are relative to the temporary case directory.
     warnings="${warnings//"${case_dir}/"/}"
     assert_eq "${expected_warnings}" "${warnings%$'\n'}" "warnings"
+}
+
+check_proxy_config() {
+    local yaml_config="$1" storage_config="$2" expected_warnings="$3"
+    local case_dir output
+    case_dir="$(mktemp -d)"
+    export HOMEASSISTANT_CONFIG_FILE="${case_dir}/configuration.yaml"
+    export HOMEASSISTANT_STORAGE_HTTP="${case_dir}/http"
+    printf '%s\n' "${yaml_config}" >"${HOMEASSISTANT_CONFIG_FILE}"
+    if [[ -n "${storage_config}" ]]; then
+        printf '%s\n' "${storage_config}" >"${HOMEASSISTANT_STORAGE_HTTP}"
+    fi
+
+    local -a warnings=()
+    # The warning mock is called indirectly by checkHomeAssistantProxyConfig.
+    # shellcheck disable=SC2329
+    bashio::log.warning() { warnings+=("$*"); }
+    checkHomeAssistantProxyConfig
+    output="$(printf '%s\n' "${warnings[@]}")"
+    assert_eq "${expected_warnings}" "${output}" "proxy warnings"
+    rm -f -- "${HOMEASSISTANT_CONFIG_FILE}" "${HOMEASSISTANT_STORAGE_HTTP}"
+    rmdir -- "${case_dir}"
 }
 
 check_mock_config() {
@@ -208,6 +258,18 @@ run_test "ingress without primary hostname" check_ingress_without_primary_hostna
 run_test "malformed additional host" check_ingress_rejects_malformed_host
 run_test "failed additional_hosts read" check_failed_additional_hosts_read
 run_test "report Cloudflare login failures" check_certificate_login_failures
+run_test "recover existing tunnel credentials" check_tunnel_credentials_recovery
+run_test "valid YAML proxy settings" check_proxy_config \
+    $'http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 172.30.33.0/24\n    - fd0c:ac1e:2100::/48' '' ''
+run_test "missing YAML proxy settings" check_proxy_config \
+    'http: {}' '' \
+    $'Home Assistant is not configured to trust reverse proxies. Enable Trust X-Forwarded-For under HTTP server settings; see https://github.com/homeassistant-apps/app-cloudflared/blob/main/cloudflared/DOCS.md#http-server\nHome Assistant may reject Cloudflared requests. Add 172.30.33.0/24 fd0c:ac1e:2100::/48 under HTTP server > Trusted proxies; see https://github.com/homeassistant-apps/app-cloudflared/blob/main/cloudflared/DOCS.md#http-server'
+run_test "storage proxy settings override YAML" check_proxy_config \
+    'http: {}' \
+    '{"version":2,"data":{"stable":{"use_x_forwarded_for":true,"trusted_proxies":["172.30.33.0/24","fd0c:ac1e:2100::/48"]}}}' ''
+run_test "missing IPv6 trusted proxy" check_proxy_config \
+    $'http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 172.30.33.0/24' '' \
+    'Home Assistant may reject Cloudflared requests. Add fd0c:ac1e:2100::/48 under HTTP server > Trusted proxies; see https://github.com/homeassistant-apps/app-cloudflared/blob/main/cloudflared/DOCS.md#http-server'
 
 # The mocks are called by waitForDns.
 # shellcheck disable=SC2329
