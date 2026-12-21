@@ -27,7 +27,7 @@ is using Cloudflare for its DNS entries. You can find more information about tha
 in our [Wiki][wiki].**
 
 **Please be aware that domains from _Freenom_ do not work anymore, so
-you have to chose / migrate to another registrar.**
+you have to choose / migrate to another registrar.**
 
 [:books: Read the full app documentation][docs]
 
