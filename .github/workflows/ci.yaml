@@ -21,10 +21,9 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       architectures: ${{ steps.information.outputs.architectures }}
-      build: ${{ steps.information.outputs.build }}
       description: ${{ steps.information.outputs.description }}
       name: ${{ steps.information.outputs.name }}
-      slug: ${{ steps.override.outputs.slug }}
+      slug: ${{ steps.information.outputs.slug }}
       target: ${{ steps.information.outputs.target }}
     steps:
       - name: ⤵️ Check out code from GitHub
@@ -32,14 +31,6 @@ jobs:
       - name: 🚀 Run app information action
         id: information
         uses: homeassistant-apps/action-app-information@v2
-      - name: 🚀 Process possible slug override
-        id: override
-        run: |
-          slug="${{ steps.information.outputs.slug }}"
-          if [[ ! -z "${{ inputs.slug }}" ]]; then
-            slug="${{ inputs.slug }}"
-          fi
-          echo "slug=$slug" >> $GITHUB_OUTPUT
 
   lint-app:
     name: Lint App
@@ -76,8 +67,16 @@ jobs:
         uses: actions/checkout@v7
       - name: 🚀 Run JQ
         run: |
-          shopt -s globstar
-          cat **/*.json | jq '.'
+          git ls-files -z -- '*.json' | {
+            status=0
+            while IFS= read -r -d '' file; do
+              if ! jq empty "${file}"; then
+                echo "::error file=${file}::Invalid JSON"
+                status=1
+              fi
+            done
+            exit "${status}"
+          }
 
   lint-markdown:
     name: MarkdownLint
@@ -120,7 +119,8 @@ jobs:
       - name: 🚀 Run Prettier
         uses: creyD/prettier_action@v4.6
         with:
-          prettier_options: --write **/*.{json,js,md,yaml}
+          dry: true
+          prettier_options: --check **/*.{json,js,md,yaml}
 
   test-shell:
     name: Shell tests
@@ -184,7 +184,6 @@ jobs:
             BUILD_ARCH=${{ matrix.architecture }}
             BUILD_DATE=${{ steps.flags.outputs.date }}
             BUILD_DESCRIPTION=${{ needs.information.outputs.description }}
-            BUILD_FROM=${{ steps.flags.outputs.from }}
             BUILD_NAME=${{ needs.information.outputs.name }}
             BUILD_REF=${{ github.sha }}
             BUILD_REPOSITORY=${{ github.repository }}

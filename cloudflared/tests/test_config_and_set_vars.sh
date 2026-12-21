@@ -62,27 +62,22 @@ check_failed_additional_hosts_read() {
     assert_eq "ERROR: Unable to read configured additional_hosts." "${output}" "error"
 }
 
-# cloudflared is called indirectly by recoverTunnel.
+# logIgnoredRoutingOptions only reads fixed option names and must not log values.
 # shellcheck disable=SC2329
-check_tunnel_credentials_recovery() {
-    make_case_dir
-    data_path="${CASE_DIR}"
-    tunnel_name="homeassistant"
-    cloudflared() {
-        [[ "$*" == *" tunnel token "* ]] || return 1
-        printf '{"TunnelID":"recovered-id"}\n' >"${data_path}/tunnel.json.recovered"
-    }
-
-    recoverTunnel
-    assert_eq '{"TunnelID":"recovered-id"}' "$(jq -c . "${data_path}/tunnel.json")" "recovered credentials"
-    [[ ! -e "${data_path}/tunnel.json.recovered" ]] || return 1
-
-    rm -f -- "${data_path}/tunnel.json"
-    cloudflared() { return 1; }
-    if recoverTunnel; then
-        fail "credential recovery unexpectedly succeeded"
-    fi
-    [[ ! -e "${data_path}/tunnel.json" && ! -e "${data_path}/tunnel.json.recovered" ]] || return 1
+check_remote_ignored_routing_options() {
+    TEST_CONFIG=(
+        [tunnel_token]="sensitive-token"
+        [external_hostname]="ha.example.com"
+        [additional_hosts]="configured"
+        [catch_all_service]="http://private.example"
+    )
+    local warnings=""
+    # shellcheck disable=SC2329
+    bashio::log.warning() { warnings+="$*"; }
+    logIgnoredRoutingOptions
+    assert_eq \
+        "Ignoring local routing options because tunnel_token is set: external_hostname additional_hosts catch_all_service. Configure these routes in Cloudflare." \
+        "${warnings}" "remote routing warning"
 }
 
 # cloudflared and the certificate file checks are called indirectly by
@@ -106,22 +101,27 @@ check_certificate_login_failures() {
     assert_eq "ERROR: Cloudflare login completed without an authorization certificate. Restart the app to generate a new authorization link." "${output}" "missing certificate message"
 }
 
-# logIgnoredRoutingOptions only reads fixed option names and must not log values.
+# cloudflared is called indirectly by recoverTunnel.
 # shellcheck disable=SC2329
-check_remote_ignored_routing_options() {
-    TEST_CONFIG=(
-        [tunnel_token]="sensitive-token"
-        [external_hostname]="ha.example.com"
-        [additional_hosts]="configured"
-        [catch_all_service]="http://private.example"
-    )
-    local warnings=""
-    # shellcheck disable=SC2329
-    bashio::log.warning() { warnings+="$*"; }
-    logIgnoredRoutingOptions
-    assert_eq \
-        "Ignoring local routing options because tunnel_token is set: external_hostname additional_hosts catch_all_service. Configure these routes in Cloudflare." \
-        "${warnings}" "remote routing warning"
+check_tunnel_credentials_recovery() {
+    make_case_dir
+    data_path="${CASE_DIR}"
+    tunnel_name="homeassistant"
+    cloudflared() {
+        [[ "$*" == *" tunnel token "* ]] || return 1
+        printf '{"TunnelID":"recovered-id"}\n' >"${data_path}/tunnel.json.recovered"
+    }
+
+    recoverTunnel
+    assert_eq '{"TunnelID":"recovered-id"}' "$(jq -c . "${data_path}/tunnel.json")" "recovered credentials"
+    [[ ! -e "${data_path}/tunnel.json.recovered" ]] || return 1
+
+    rm -f -- "${data_path}/tunnel.json"
+    cloudflared() { return 1; }
+    if recoverTunnel; then
+        fail "credential recovery unexpectedly succeeded"
+    fi
+    [[ ! -e "${data_path}/tunnel.json" && ! -e "${data_path}/tunnel.json.recovered" ]] || return 1
 }
 
 check_config() {
@@ -286,6 +286,9 @@ run_test "ingress document" check_ingress_document
 run_test "ingress without primary hostname" check_ingress_without_primary_hostname
 run_test "malformed additional host" check_ingress_rejects_malformed_host
 run_test "failed additional_hosts read" check_failed_additional_hosts_read
+run_test "list ignored remote routing options" check_remote_ignored_routing_options
+run_test "report Cloudflare login failures" check_certificate_login_failures
+run_test "recover existing tunnel credentials" check_tunnel_credentials_recovery
 run_test "valid YAML proxy settings" check_proxy_config \
     $'http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 172.30.33.0/24\n    - fd0c:ac1e:2100::/48' '' ''
 run_test "missing YAML proxy settings" check_proxy_config \
@@ -302,9 +305,6 @@ run_test "storage without proxy settings uses YAML" check_proxy_config \
     'Home Assistant may reject Cloudflared requests. Add fd0c:ac1e:2100::/48 under HTTP server > Trusted proxies; see https://github.com/homeassistant-apps/app-cloudflared/blob/main/cloudflared/DOCS.md#http-server'
 run_test "included YAML proxy settings are not checked" check_proxy_config \
     'http: !include http.yaml' '' ''
-run_test "recover existing tunnel credentials" check_tunnel_credentials_recovery
-run_test "report Cloudflare login failures" check_certificate_login_failures
-run_test "list ignored remote routing options" check_remote_ignored_routing_options
 run_test "DNS routes for all hostnames" check_create_dns ha.example.com \
     "ha.example.com router.example.com nas.example.com"
 run_test "DNS routes without external_hostname" check_create_dns "" \
