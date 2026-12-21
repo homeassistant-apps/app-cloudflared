@@ -7,7 +7,6 @@
 # shellcheck source=cloudflared/rootfs/usr/lib/cloudflared-config.sh
 source "$(dirname "${BASH_SOURCE[0]}")/usr/lib/cloudflared-config.sh"
 
-declare config_file="/tmp/config.json"
 declare certificate="/data/cert.pem"
 declare -a options run_parameters
 
@@ -33,10 +32,11 @@ if withSafeConfig bashio::config.has_value 'tunnel_token'; then
     bashio::log.trace "bashio::config.has_value 'tunnel_token'"
     options+=(run --token="$(withSafeConfig bashio::config 'tunnel_token')")
 else
-    bashio::log.debug "using ${config_file} config file"
+    # The config written by the prepare service names the tunnel by its ID
+    bashio::log.debug "using ${CLOUDFLARED_CONFIG_FILE} config file"
     options+=(--origincert="${certificate}")
-    options+=(--config="${config_file}")
-    options+=(run "$(withSafeConfig bashio::config 'tunnel_name')")
+    options+=(--config="${CLOUDFLARED_CONFIG_FILE}")
+    options+=(run)
 fi
 
 bashio::log.info "Connecting Cloudflare Tunnel..."

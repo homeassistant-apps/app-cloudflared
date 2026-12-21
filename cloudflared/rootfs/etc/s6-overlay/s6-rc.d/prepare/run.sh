@@ -10,16 +10,27 @@
 # shellcheck source=cloudflared/rootfs/usr/lib/cloudflared-config.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../../../usr/lib/cloudflared-config.sh"
 
+# jq function shared by the readers of Home Assistant's .storage/http file. It
+# returns the HTTP settings map, or null if there is none: version 1 keeps the
+# map in .data, versions 2 and 3 in .data.stable.
+HA_HTTP_SETTINGS_JQ='def http_settings:
+    if (.data | type) != "object" then null
+    elif .version == 1 then .data
+    else .data.stable
+    end;'
+
 # ------------------------------------------------------------------------------
-# Helper: Executes a command with exponential backoff retry logic
+# Helper: Runs a command up to 4 times, waiting 2, 4 and 8 seconds between the
+# attempts
+#
+# Arguments:
+#   $1 What the command does, for the log, e.g. "create tunnel"
+#   $@ Command to run
 # ------------------------------------------------------------------------------
 runWithRetry() {
-    local max_attempts="${1:-4}"
-    local retry_delay="${2:-2}"
-    local description="$3"
-    shift 3
+    local description="$1" max_attempts=4 retry_delay=2 attempt
+    shift
 
-    local attempt
     for ((attempt = 1; attempt <= max_attempts; attempt++)); do
         if "$@"; then
             return 0
@@ -61,21 +72,15 @@ setHomeAssistantUrl() {
     if [[ -f "${ha_storage_http}" ]]; then
         local storage_values
         local -a storage_fields=()
-        # Prints the version, then the port and TLS state when a settings map
-        # exists: version 1 keeps it in .data, versions 2 and 3 in .data.stable.
-        if storage_values=$(jq -r '
-            (.version | tojson) as $version
-            | (if (.data | type) != "object" then null
-               elif $version == "1" then .data
-               else .data.stable
-               end) as $settings
-            | $version,
-              if ($settings | type) == "object" then
-                  ($settings.server_port | if type == "number" then tostring else "" end),
-                  ([$settings.ssl_certificate, $settings.ssl_key] | all(. != null and . != ""))
-              else
-                  "", ""
-              end
+        # Prints the version, then the port and TLS state if a settings map exists
+        if storage_values=$(jq -r "${HA_HTTP_SETTINGS_JQ}"'
+            (.version | tojson),
+            (http_settings | if type == "object" then
+                (.server_port | if type == "number" then tostring else "" end),
+                ([.ssl_certificate, .ssl_key] | all(. != null and . != ""))
+            else
+                "", ""
+            end)
         ' "${ha_storage_http}" 2>/dev/null); then
             readarray -t storage_fields <<<"${storage_values}"
             case "${storage_fields[0]}" in
@@ -132,71 +137,45 @@ setHomeAssistantUrl() {
 }
 
 # ------------------------------------------------------------------------------
-# Warn when Home Assistant is not configured to accept requests from a proxy.
-# Storage is authoritative after Home Assistant migrates HTTP settings from YAML.
+# Warn when Home Assistant is not configured to accept requests from the app.
+# The settings map in .storage/http is authoritative once Home Assistant has
+# migrated the http: section of configuration.yaml there. Settings that cannot
+# be read are not checked.
 # ------------------------------------------------------------------------------
 checkHomeAssistantProxyConfig() {
     bashio::log.trace "${FUNCNAME[0]}"
 
     local ha_config_file="${HOMEASSISTANT_CONFIG_FILE:-/homeassistant/configuration.yaml}"
     local ha_storage_http="${HOMEASSISTANT_STORAGE_HTTP:-/homeassistant/.storage/http}"
-    local proxy_values=""
+    local docs_url="https://github.com/homeassistant-apps/app-cloudflared/blob/main/cloudflared/DOCS.md#http-server"
+    local http_settings="" proxy_status
 
     if [[ -f "${ha_storage_http}" ]]; then
-        if proxy_values=$(jq -r '
-            (.version | tojson) as $version
-            | (if (.data | type) != "object" then null
-               elif $version == "1" then .data
-               else .data.stable
-               end) as $settings
-            | if ($settings | type) == "object" then
-                  [
-                      ($settings.use_x_forwarded_for == true),
-                      (($settings.trusted_proxies // []) |
-                          if type == "array" then any(. == "172.30.33.0/24") else false end),
-                      (($settings.trusted_proxies // []) |
-                          if type == "array" then any(. == "fd0c:ac1e:2100::/48") else false end)
-                  ] | @tsv
-              else
-                  empty
-              end
-        ' "${ha_storage_http}" 2>/dev/null) && [[ -n "${proxy_values}" ]]; then
-            :
-        else
-            proxy_values=""
-        fi
+        http_settings=$(jq -c "${HA_HTTP_SETTINGS_JQ} http_settings | objects" "${ha_storage_http}" 2>/dev/null) ||
+            http_settings=""
     fi
-
-    if [[ -z "${proxy_values}" && -f "${ha_config_file}" ]]; then
-        if ! proxy_values=$(yq -o=json '.' "${ha_config_file}" 2>/dev/null |
-            jq -r '
-                (.http // {}) as $http
-                | [
-                    ($http.use_x_forwarded_for == true),
-                    (($http.trusted_proxies // []) |
-                        if type == "array" then any(. == "172.30.33.0/24") else false end),
-                    (($http.trusted_proxies // []) |
-                        if type == "array" then any(. == "fd0c:ac1e:2100::/48") else false end)
-                ] | @tsv
-            '); then
-            return 0
-        fi
+    if [[ -z "${http_settings}" && -f "${ha_config_file}" ]]; then
+        http_settings=$(yq -o=json '.http' "${ha_config_file}" 2>/dev/null) || return 0
     fi
+    [[ -n "${http_settings}" ]] || return 0
 
-    [[ -n "${proxy_values}" ]] || return 0
+    # Prints whether X-Forwarded-For is trusted, then the app networks that are
+    # missing from the trusted proxies
+    proxy_status=$(jq -r '
+        [
+            .use_x_forwarded_for == true,
+            (["172.30.33.0/24", "fd0c:ac1e:2100::/48"] - ((.trusted_proxies | arrays) // []) | join(" "))
+        ] | @tsv
+    ' <<<"${http_settings}" 2>/dev/null) || return 0
 
-    local use_x_forwarded_for trusted_ipv4 trusted_ipv6
-    IFS=$'\t' read -r use_x_forwarded_for trusted_ipv4 trusted_ipv6 <<<"${proxy_values}"
+    local trusts_forwarded_for missing_proxies
+    IFS=$'\t' read -r trusts_forwarded_for missing_proxies <<<"${proxy_status}"
 
-    if [[ "${use_x_forwarded_for}" != "true" ]]; then
-        bashio::log.warning "Home Assistant is not configured to trust reverse proxies. Enable Trust X-Forwarded-For under HTTP server settings; see https://github.com/homeassistant-apps/app-cloudflared/blob/main/cloudflared/DOCS.md#http-server"
+    if [[ "${trusts_forwarded_for}" != "true" ]]; then
+        bashio::log.warning "Home Assistant is not configured to trust reverse proxies. Enable Trust X-Forwarded-For under HTTP server settings; see ${docs_url}"
     fi
-
-    local -a missing_proxies=()
-    [[ "${trusted_ipv4}" == "true" ]] || missing_proxies+=("172.30.33.0/24")
-    [[ "${trusted_ipv6}" == "true" ]] || missing_proxies+=("fd0c:ac1e:2100::/48")
-    if ((${#missing_proxies[@]} > 0)); then
-        bashio::log.warning "Home Assistant may reject Cloudflared requests. Add ${missing_proxies[*]} under HTTP server > Trusted proxies; see https://github.com/homeassistant-apps/app-cloudflared/blob/main/cloudflared/DOCS.md#http-server"
+    if [[ -n "${missing_proxies}" ]]; then
+        bashio::log.warning "Home Assistant may reject Cloudflared requests. Add ${missing_proxies} under HTTP server > Trusted proxies; see ${docs_url}"
     fi
 }
 
@@ -292,51 +271,36 @@ validateConfigAndSetVars() {
 }
 
 # ------------------------------------------------------------------------------
-# Checks if Cloudflare services are reachable
+# Warns about Cloudflare endpoints that cannot be reached. This only helps
+# debugging; it does not stop the app.
 # ------------------------------------------------------------------------------
 checkConnectivity() {
-    local pass_test=true
+    local endpoint host port protocol all_reachable=true
+    local -a nc_options
 
-    # Check for region1 TCP
-    bashio::log.debug "Checking region1.v2.argotunnel.com TCP port 7844"
-    if ! nc -z -w 1 region1.v2.argotunnel.com 7844 &>/dev/null; then
-        bashio::log.warning "region1.v2.argotunnel.com TCP port 7844 not reachable"
-        pass_test=false
-    fi
+    for endpoint in \
+        "region1.v2.argotunnel.com 7844 TCP" \
+        "region1.v2.argotunnel.com 7844 UDP" \
+        "region2.v2.argotunnel.com 7844 TCP" \
+        "region2.v2.argotunnel.com 7844 UDP" \
+        "api.cloudflare.com 443 TCP"; do
+        read -r host port protocol <<<"${endpoint}"
+        nc_options=(-z -w 1)
+        if [[ "${protocol}" == "UDP" ]]; then
+            nc_options+=(-u)
+        fi
 
-    # Check for region1 UDP
-    bashio::log.debug "Checking region1.v2.argotunnel.com UDP port 7844"
-    if ! nc -z -u -w 1 region1.v2.argotunnel.com 7844 &>/dev/null; then
-        bashio::log.warning "region1.v2.argotunnel.com UDP port 7844 not reachable"
-        pass_test=false
-    fi
+        bashio::log.debug "Checking ${host} ${protocol} port ${port}"
+        if ! nc "${nc_options[@]}" "${host}" "${port}" &>/dev/null; then
+            bashio::log.warning "${host} ${protocol} port ${port} not reachable"
+            all_reachable=false
+        fi
+    done
 
-    # Check for region2 TCP
-    bashio::log.debug "Checking region2.v2.argotunnel.com TCP port 7844"
-    if ! nc -z -w 1 region2.v2.argotunnel.com 7844 &>/dev/null; then
-        bashio::log.warning "region2.v2.argotunnel.com TCP port 7844 not reachable"
-        pass_test=false
-    fi
-
-    # Check for region2 UDP
-    bashio::log.debug "Checking region2.v2.argotunnel.com UDP port 7844"
-    if ! nc -z -u -w 1 region2.v2.argotunnel.com 7844 &>/dev/null; then
-        bashio::log.warning "region2.v2.argotunnel.com UDP port 7844 not reachable"
-        pass_test=false
-    fi
-
-    # Check for API TCP
-    bashio::log.debug "Checking api.cloudflare.com TCP port 443"
-    if ! nc -z -w 1 api.cloudflare.com 443 &>/dev/null; then
-        bashio::log.warning "api.cloudflare.com TCP port 443 not reachable"
-        pass_test=false
-    fi
-
-    if bashio::var.false ${pass_test}; then
+    if [[ "${all_reachable}" != "true" ]]; then
         bashio::log.warning "Some necessary services may not be reachable from your host."
         bashio::log.warning "Please review lines above and check your firewall/router settings."
     fi
-
 }
 
 # ------------------------------------------------------------------------------
@@ -403,16 +367,20 @@ createCertificate() {
 }
 
 # ------------------------------------------------------------------------------
-# Check if Cloudflare Tunnel is existing
+# Helper: Prints the name of the tunnel with ID tunnel_uuid from Cloudflare
 # ------------------------------------------------------------------------------
-_get_tunnel_name() {
-    set -o pipefail
-    cloudflared --origincert="${data_path}/cert.pem" tunnel \
-        list --output="json" --id="${tunnel_uuid}" | jq -er '.[].name'
+getTunnelName() {
+    local tunnels
+    tunnels=$(cloudflared --origincert="${data_path}/cert.pem" tunnel \
+        list --output="json" --id="${tunnel_uuid}") &&
+        jq -er '.[].name' <<<"${tunnels}"
 }
 
+# ------------------------------------------------------------------------------
+# Check if the tunnel credentials exist and belong to the configured tunnel
+# ------------------------------------------------------------------------------
 hasTunnel() {
-    bashio::log.trace "${FUNCNAME[0]}:"
+    bashio::log.trace "${FUNCNAME[0]}"
     bashio::log.info "Checking for existing tunnel..."
 
     # Check if tunnel file(s) exist
@@ -430,7 +398,7 @@ hasTunnel() {
     bashio::log.info "Checking if existing tunnel matches name given in config"
 
     local existing_tunnel_name
-    if existing_tunnel_name=$(runWithRetry 4 2 "query Cloudflare API for tunnel name" _get_tunnel_name); then
+    if existing_tunnel_name=$(runWithRetry "query Cloudflare API for tunnel name" getTunnelName); then
         bashio::log.debug "Existing Cloudflare Tunnel name: $existing_tunnel_name"
     else
         bashio::log.error "Could not verify tunnel name due to a persistent network or API error."
@@ -459,7 +427,7 @@ createTunnel() {
     bashio::log.trace "${FUNCNAME[0]}"
     bashio::log.info "Creating new tunnel..."
 
-    if ! runWithRetry 4 2 "create tunnel" cloudflared --origincert="${data_path}/cert.pem" --cred-file="${data_path}/tunnel.json" tunnel --loglevel "${CLOUDFLARED_LOG}" create "${tunnel_name}"; then
+    if ! runWithRetry "create tunnel" cloudflared --origincert="${data_path}/cert.pem" --cred-file="${data_path}/tunnel.json" tunnel --loglevel "${CLOUDFLARED_LOG}" create "${tunnel_name}"; then
         bashio::exit.nok "Failed to create tunnel after multiple attempts.
     Please check the Cloudflare Zero Trust Dashboard for an existing tunnel with the name ${tunnel_name} and delete it:
     Visit https://one.dash.cloudflare.com, then click on Networks -> Tunnels"
@@ -572,41 +540,38 @@ createConfig() {
     fi
 
     # Write content of config variable to config file for cloudflared
-    local default_config="/tmp/config.json"
-    if ! printf '%s\n' "${config}" >"${default_config}"; then
-        bashio::exit.nok "Failed to write Cloudflare config to ${default_config}."
+    if ! printf '%s\n' "${config}" >"${CLOUDFLARED_CONFIG_FILE}"; then
+        bashio::exit.nok "Failed to write Cloudflare config to ${CLOUDFLARED_CONFIG_FILE}."
     fi
 
     # Validate config using cloudflared
     bashio::log.info "Validating config file..."
     bashio::log.debug "Validating generated Cloudflare config."
-    cloudflared tunnel --config="${default_config}" --loglevel "${CLOUDFLARED_LOG}" ingress validate ||
+    cloudflared tunnel --config="${CLOUDFLARED_CONFIG_FILE}" --loglevel "${CLOUDFLARED_LOG}" ingress validate ||
         bashio::exit.nok "Validation of Config failed, please check the logs above."
 
     bashio::log.debug "Cloudflare config validated."
 }
 
 # ------------------------------------------------------------------------------
-# Create cloudflare DNS entry for external hostname and additional hosts
+# Routes the DNS records of external_hostname and all additional hosts to the
+# tunnel, replacing existing records with the same name
 # ------------------------------------------------------------------------------
 createDNS() {
     bashio::log.trace "${FUNCNAME[0]}"
+    local -a hostnames=()
+    local additional_host hostname
 
-    # Create DNS entry for external hostname of Home Assistant if 'external_hostname' is set
-    if bashio::var.has_value "${external_hostname}"; then
-        bashio::log.info "Creating DNS entry ${external_hostname}..."
-        runWithRetry 4 2 "create DNS entry for ${external_hostname}" \
-            cloudflared --origincert="${data_path}/cert.pem" tunnel --loglevel "${CLOUDFLARED_LOG}" route dns -f "${tunnel_uuid}" "${external_hostname}" ||
-            bashio::exit.nok "Failed to create DNS entry ${external_hostname}."
+    if [[ -n "${external_hostname}" ]]; then
+        hostnames+=("${external_hostname}")
     fi
-
-    # Check for configured additional hosts and create DNS entries for them if existing
-    local additional_host
-    local hostname
     for additional_host in "${additional_hosts[@]}"; do
-        hostname=$(jq -r '.hostname' <<<"${additional_host}")
+        hostnames+=("$(jq -r '.hostname' <<<"${additional_host}")")
+    done
+
+    for hostname in "${hostnames[@]}"; do
         bashio::log.info "Creating DNS entry ${hostname}..."
-        runWithRetry 4 2 "create DNS entry for ${hostname}" \
+        runWithRetry "create DNS entry for ${hostname}" \
             cloudflared --origincert="${data_path}/cert.pem" tunnel --loglevel "${CLOUDFLARED_LOG}" route dns -f "${tunnel_uuid}" "${hostname}" ||
             bashio::exit.nok "Failed to create DNS entry ${hostname}."
     done

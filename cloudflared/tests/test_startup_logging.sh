@@ -97,7 +97,7 @@ for level in info debug trace; do
                             "http://SYNTHETIC_CATCH_ALL:5678"
                         ] and .ingress[1].originRequest.disableChunkedEncoding == false
                     ' /tmp/config.json >/dev/null
-                    expected_args+=(--origincert=/data/cert.pem --config=/tmp/config.json run homeassistant)
+                    expected_args+=(--origincert=/data/cert.pem --config=/tmp/config.json run)
                 fi
 
                 # Called by the sourced startup script.

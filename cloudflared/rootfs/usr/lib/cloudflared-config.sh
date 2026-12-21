@@ -1,5 +1,10 @@
 # shellcheck shell=bash
 
+# The prepare service writes the local tunnel config here and run.sh starts
+# cloudflared with it.
+# shellcheck disable=SC2034
+CLOUDFLARED_CONFIG_FILE="/tmp/config.json"
+
 # Bashio logs API responses at debug and config/helper arguments at trace.
 # Limit only the config read; the subshell preserves the caller's log level.
 withSafeConfig() (

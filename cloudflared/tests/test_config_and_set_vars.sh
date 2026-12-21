@@ -193,7 +193,7 @@ check_retry_exhaustion() {
     bashio::log.warning() { warnings+=("$*"); }
     always_fail() { calls=$((calls + 1)); return 1; }
 
-    if runWithRetry 4 2 "reach Cloudflare" always_fail; then
+    if runWithRetry "reach Cloudflare" always_fail; then
         fail "exhausted retries returned success"
     fi
     assert_eq 4 "${calls}" "attempts"
@@ -210,7 +210,7 @@ check_retry_transient_failure() {
     sleep() { delays+=("$1"); }
     fail_twice() { calls=$((calls + 1)); ((calls > 2)); }
 
-    runWithRetry 4 2 "reach Cloudflare" fail_twice
+    runWithRetry "reach Cloudflare" fail_twice
     assert_eq 3 "${calls}" "attempts"
     assert_eq "2 4" "${delays[*]}" "backoff delays"
 }
@@ -230,6 +230,36 @@ check_wait_for_dns() {
     assert_eq "${wait_cycles}" "${sleep_count}" "wait cycles"
     assert_eq "${expected_warnings}" "${warning_count}" "warnings"
     assert_eq "${expected_infos}" "${info_count}" "info messages"
+}
+
+# The mocks are called indirectly by checkConnectivity.
+# shellcheck disable=SC2329
+check_connectivity() {
+    local blocked_protocol="$1" expected_warnings="$2"
+    local -a warnings=()
+    nc() {
+        local protocol=TCP
+        [[ " $* " != *" -u "* ]] || protocol=UDP
+        [[ "${protocol}" != "${blocked_protocol}" ]]
+    }
+    bashio::log.warning() { warnings+=("$*"); }
+
+    checkConnectivity
+    assert_eq "${expected_warnings}" "$(printf '%s\n' "${warnings[@]}")" "warnings"
+}
+
+# cloudflared is called indirectly by createDNS.
+# shellcheck disable=SC2329
+check_create_dns() {
+    local -a routed_hostnames=()
+    cloudflared() { routed_hostnames+=("${*: -1}"); }
+    set_ingress_globals "$1" \
+        '{"hostname":"router.example.com","service":"http://192.168.1.1"}' \
+        '{"hostname":"nas.example.com","service":"http://192.168.1.2"}'
+    CLOUDFLARED_LOG=info
+
+    createDNS
+    assert_eq "$2" "${routed_hostnames[*]}" "routed hostnames"
 }
 
 run_test "Bashio JSON queries" check_mock_config
@@ -270,6 +300,18 @@ run_test "storage proxy settings override YAML" check_proxy_config \
 run_test "missing IPv6 trusted proxy" check_proxy_config \
     $'http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 172.30.33.0/24' '' \
     'Home Assistant may reject Cloudflared requests. Add fd0c:ac1e:2100::/48 under HTTP server > Trusted proxies; see https://github.com/homeassistant-apps/app-cloudflared/blob/main/cloudflared/DOCS.md#http-server'
+run_test "storage without proxy settings uses YAML" check_proxy_config \
+    $'http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 172.30.33.0/24' '{"version":2,"data":{}}' \
+    'Home Assistant may reject Cloudflared requests. Add fd0c:ac1e:2100::/48 under HTTP server > Trusted proxies; see https://github.com/homeassistant-apps/app-cloudflared/blob/main/cloudflared/DOCS.md#http-server'
+run_test "included YAML proxy settings are not checked" check_proxy_config \
+    'http: !include http.yaml' '' ''
+run_test "DNS routes for all hostnames" check_create_dns ha.example.com \
+    "ha.example.com router.example.com nas.example.com"
+run_test "DNS routes without external_hostname" check_create_dns "" \
+    "router.example.com nas.example.com"
+run_test "all Cloudflare endpoints reachable" check_connectivity "" ""
+run_test "Cloudflare UDP endpoints blocked" check_connectivity UDP \
+    $'region1.v2.argotunnel.com UDP port 7844 not reachable\nregion2.v2.argotunnel.com UDP port 7844 not reachable\nSome necessary services may not be reachable from your host.\nPlease review lines above and check your firewall/router settings.'
 
 run_test "DNS ready" check_wait_for_dns region1.v2.argotunnel.com 0 0 0
 run_test "DNS ready for API only" check_wait_for_dns api.cloudflare.com 0 0 0
