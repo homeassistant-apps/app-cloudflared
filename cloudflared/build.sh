@@ -23,7 +23,7 @@ esac
 # Download the cloudflared bin
 wget -q -O /usr/bin/cloudflared "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-${cloudflared_arch}"
 
-# Make the downloaded bin executeable
+# Make the downloaded bin executable
 chmod +x /usr/bin/cloudflared
 
 # Remove legacy cont-init.d services
