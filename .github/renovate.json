@@ -6,6 +6,16 @@
   "commitMessagePrefix": "⬆️",
   "commitMessageTopic": "{{depName}}",
   "extends": ["customManagers:dockerfileVersions"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Update the pinned SHA256 checksums of release binaries in the Dockerfile",
+      "managerFilePatterns": ["cloudflared/Dockerfile"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>github-release-attachments) depName=(?<depName>\\S+) packageName=(?<packageName>\\S+) versioning=(?<versioning>\\S+) digestVersion=(?<currentValue>\\S+)\\s+ARG \\w+=\"(?<currentDigest>[a-f0-9]{64})\""
+      ]
+    }
+  ],
   "packageRules": [
     {
       "groupName": "App base image",
@@ -18,7 +28,12 @@
       "automerge": true
     },
     {
-      "matchDatasources": ["github-releases"],
+      "description": "Update the cloudflared version and checksums in one pull request",
+      "groupName": "cloudflared",
+      "matchDepNames": ["cloudflared"]
+    },
+    {
+      "matchDatasources": ["github-releases", "github-release-attachments"],
       "matchUpdateTypes": ["minor", "patch"],
       "automerge": true
     },

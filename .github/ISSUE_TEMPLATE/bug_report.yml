@@ -52,12 +52,15 @@ body:
     attributes:
       label: App YAML Configuration
       description: |
-        Please provide your whole app configuration as YAML, you can hide any sensitive information.
+        Please provide your whole app configuration as YAML.
+        Remove your `tunnel_token` and any other information you do not want to share before posting.
       render: yaml
   - type: textarea
     attributes:
       label: Anything in the logs that might be useful for us?
-      description: Copy and paste the complete log.
+      description: >-
+        Copy and paste the complete log. Remove any `tunnel_token` and
+        Cloudflare login URLs before posting.
       render: txt
   - type: textarea
     validations:
