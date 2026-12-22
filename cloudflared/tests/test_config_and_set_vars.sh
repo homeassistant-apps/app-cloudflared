@@ -300,6 +300,14 @@ run_test "storage proxy settings override YAML" check_proxy_config \
 run_test "missing IPv6 trusted proxy" check_proxy_config \
     $'http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 172.30.33.0/24' '' \
     'Home Assistant may reject Cloudflared requests. Add fd0c:ac1e:2100::/48 under HTTP server > Trusted proxies; see https://github.com/homeassistant-apps/app-cloudflared/blob/main/cloudflared/DOCS.md#http-server'
+run_test "trusted proxy networks containing the app networks" check_proxy_config \
+    $'http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 172.16.0.0/12\n    - FD0C:AC1E::/32' '' ''
+run_test "trusted proxies inside the app networks" check_proxy_config \
+    $'http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 172.30.33.1\n    - 172.30.33.0/25\n    - fd0c:ac1e:2100:1::/64\n    - not-a-network' '' \
+    'Home Assistant may reject Cloudflared requests. Add 172.30.33.0/24 fd0c:ac1e:2100::/48 under HTTP server > Trusted proxies; see https://github.com/homeassistant-apps/app-cloudflared/blob/main/cloudflared/DOCS.md#http-server'
+run_test "single trusted proxy network" check_proxy_config \
+    $'http:\n  use_x_forwarded_for: true\n  trusted_proxies: 172.30.0.0/16' '' \
+    'Home Assistant may reject Cloudflared requests. Add fd0c:ac1e:2100::/48 under HTTP server > Trusted proxies; see https://github.com/homeassistant-apps/app-cloudflared/blob/main/cloudflared/DOCS.md#http-server'
 run_test "storage without proxy settings uses YAML" check_proxy_config \
     $'http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 172.30.33.0/24' '{"version":2,"data":{}}' \
     'Home Assistant may reject Cloudflared requests. Add fd0c:ac1e:2100::/48 under HTTP server > Trusted proxies; see https://github.com/homeassistant-apps/app-cloudflared/blob/main/cloudflared/DOCS.md#http-server'

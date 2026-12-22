@@ -136,6 +136,50 @@ setHomeAssistantUrl() {
     bashio::log.debug "ha_url: ${ha_url}"
 }
 
+# jq functions for IP networks such as "172.30.33.0/24", "fd0c::/16" or a single
+# address. network returns the address as a string of 32 or 128 bits with the
+# prefix length, or null if the value is not a valid network. covers succeeds
+# if the input network contains the given one.
+# shellcheck disable=SC2016 # $names are jq variables
+NETWORK_JQ='def network:
+    def bits($width): . as $n | [range($width - 1; -1; -1) | ($n / pow(2; .) | floor) % 2 | tostring] | join("");
+    def ipv4:
+        split(".")
+        | if length == 4 and all(.[]; test("^[0-9]{1,3}$") and tonumber <= 255)
+          then map(tonumber | bits(8)) | join("")
+          else null
+          end;
+    def ipv6:
+        def groups: if . == "" then [] else split(":") end;
+        split("::") as $parts
+        | ($parts[0] | groups) as $head
+        | ($parts[1] // "" | groups) as $tail
+        | (if ($parts | length) == 2 then 8 - ($head | length) - ($tail | length) else 0 end) as $zeros
+        | if ($parts | length) > 2
+            or (($parts | length) == 2 and $zeros < 1)
+            or (($parts | length) == 1 and ($head | length) != 8)
+            or any(($head + $tail)[]; test("^[0-9a-fA-F]{1,4}$") | not)
+          then null
+          else $head + [range($zeros) | "0"] + $tail
+            | map(ascii_downcase | explode | reduce .[] as $c (0; . * 16 + if $c > 57 then $c - 87 else $c - 48 end) | bits(16))
+            | join("")
+          end;
+    if type != "string" or (split("/") | length) > 2 then null
+    else
+        split("/") as [$address, $prefix]
+        | ($address | if contains(":") then ipv6 else ipv4 end) as $bits
+        | if $bits == null then null
+          elif $prefix == null then {bits: $bits, prefix: ($bits | length)}
+          elif ($prefix | test("^[0-9]{1,3}$")) and ($prefix | tonumber) <= ($bits | length)
+          then {bits: $bits, prefix: ($prefix | tonumber)}
+          else null
+          end
+    end;
+def covers($network):
+    .prefix <= $network.prefix
+    and (.bits | length) == ($network.bits | length)
+    and .bits[:.prefix] == $network.bits[:.prefix];'
+
 # ------------------------------------------------------------------------------
 # Warn when Home Assistant is not configured to accept requests from the app.
 # The settings map in .storage/http is authoritative once Home Assistant has
@@ -159,12 +203,16 @@ checkHomeAssistantProxyConfig() {
     fi
     [[ -n "${http_settings}" ]] || return 0
 
-    # Prints whether X-Forwarded-For is trusted, then the app networks that are
-    # missing from the trusted proxies
-    proxy_status=$(jq -r '
-        [
+    # Prints whether X-Forwarded-For is trusted, then the app networks that no
+    # trusted proxy network contains. Home Assistant accepts a single network
+    # instead of a list.
+    proxy_status=$(jq -r "${NETWORK_JQ}"'
+        (.trusted_proxies | if type == "string" then [.] else arrays // [] end | map(network | values)) as $trusted
+        | [
             .use_x_forwarded_for == true,
-            (["172.30.33.0/24", "fd0c:ac1e:2100::/48"] - ((.trusted_proxies | arrays) // []) | join(" "))
+            (["172.30.33.0/24", "fd0c:ac1e:2100::/48"]
+                | map(select(network as $required | any($trusted[]; covers($required)) | not))
+                | join(" "))
         ] | @tsv
     ' <<<"${http_settings}" 2>/dev/null) || return 0
 
