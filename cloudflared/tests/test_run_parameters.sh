@@ -33,7 +33,6 @@ exec() {
 check_launch() {
     local mode="$1" list="$2"
     local -a parameters=() expected=(cloudflared tunnel --no-autoupdate --metrics=0.0.0.0:36500)
-    TEST_CONFIG=([tunnel_name]="homeassistant")
     case "${list}" in
         populated)
             parameters=(
@@ -57,7 +56,7 @@ check_launch() {
         TEST_CONFIG[tunnel_token]="SYNTHETIC_TUNNEL_TOKEN"
         expected+=(run --token=SYNTHETIC_TUNNEL_TOKEN)
     else
-        expected+=(--origincert=/data/cert.pem --config=/tmp/config.json run homeassistant)
+        expected+=(--origincert=/data/cert.pem --config=/tmp/config.json run)
     fi
 
     source "${ROOT_DIR}/rootfs/run.sh"
