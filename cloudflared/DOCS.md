@@ -344,8 +344,9 @@ range of the docker network is always the same._
   fd0c:ac1e:2100::/48
 
 On startup, the app checks these settings and warns if either requirement is
-missing. Home Assistant's stored HTTP settings take precedence over
-`configuration.yaml`.
+missing. Trusted proxy ranges that contain these networks, such as
+`172.30.0.0/16`, also count. Home Assistant's stored HTTP settings take
+precedence over `configuration.yaml`.
 
 **If you are using non-standard hosting methods of HA (e.g. Proxmox), you
 might have to add another IP(range) here. Check your HA logs
