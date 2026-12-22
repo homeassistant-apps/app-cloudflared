@@ -131,7 +131,8 @@ hosts next to Home Assistant. That way, you can use the tunnel to also access
 other systems like a diskstation, router or anything else.
 
 Like the `external_hostname` option used for Home Assistant, DNS entries will
-be automatically created at Cloudflare.
+be automatically created at Cloudflare. Each hostname can only be used once in
+`external_hostname` and `additional_hosts`; otherwise the app does not start.
 
 Add the (optional) `disableChunkedEncoding` option to a hostname, to disable
 chunked transfer encoding. This is useful if you are running a WSGI server,
