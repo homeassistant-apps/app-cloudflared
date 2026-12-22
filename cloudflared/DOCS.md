@@ -53,7 +53,8 @@ A tunnel should now be listed in your Cloudflare Zero Trust dashboard.
 Please review the additional configuration options below.
 If the local tunnel credentials are missing, the app attempts to retrieve them
 from Cloudflare before creating a new tunnel. This recovery requires a tunnel
-created with cloudflared 2022.3.0 or later.
+created with cloudflared 2022.3.0 or later. It is also used when creating the
+tunnel fails, in case Cloudflare created the tunnel before the error.
 
 ### Remote tunnel app setup (advanced)
 
@@ -130,7 +131,8 @@ hosts next to Home Assistant. That way, you can use the tunnel to also access
 other systems like a diskstation, router or anything else.
 
 Like the `external_hostname` option used for Home Assistant, DNS entries will
-be automatically created at Cloudflare.
+be automatically created at Cloudflare. Each hostname can only be used once in
+`external_hostname` and `additional_hosts`; otherwise the app does not start.
 
 Add the (optional) `disableChunkedEncoding` option to a hostname, to disable
 chunked transfer encoding. This is useful if you are running a WSGI server,
@@ -343,8 +345,9 @@ range of the docker network is always the same._
   fd0c:ac1e:2100::/48
 
 On startup, the app checks these settings and warns if either requirement is
-missing. Home Assistant's stored HTTP settings take precedence over
-`configuration.yaml`.
+missing. Trusted proxy ranges that contain these networks, such as
+`172.30.0.0/16`, also count. Home Assistant's stored HTTP settings take
+precedence over `configuration.yaml`.
 
 **If you are using non-standard hosting methods of HA (e.g. Proxmox), you
 might have to add another IP(range) here. Check your HA logs
