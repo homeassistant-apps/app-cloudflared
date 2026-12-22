@@ -62,6 +62,18 @@ check_failed_additional_hosts_read() {
     assert_eq "ERROR: Unable to read configured additional_hosts." "${output}" "error"
 }
 
+# The app config mock is called indirectly by validateConfigAndSetVars.
+# shellcheck disable=SC2329
+check_duplicate_hostname() {
+    TEST_CONFIG=([external_hostname]="$1" [additional_hosts]="configured")
+    TEST_APP_CONFIG="$2"
+    local output status=0
+    output=$(validateConfigAndSetVars 2>&1) || status=$?
+    assert_eq 1 "${status}" "exit status"
+    assert_eq "ERROR: '$3' is configured more than once. Each hostname in 'external_hostname' and 'additional_hosts' must be unique." \
+        "${output}" "error"
+}
+
 # logIgnoredRoutingOptions only reads fixed option names and must not log values.
 # shellcheck disable=SC2329
 check_remote_ignored_routing_options() {
@@ -122,6 +134,37 @@ check_tunnel_credentials_recovery() {
         fail "credential recovery unexpectedly succeeded"
     fi
     [[ ! -e "${data_path}/tunnel.json" && ! -e "${data_path}/tunnel.json.recovered" ]] || return 1
+}
+
+# cloudflared and sleep are called indirectly by createTunnel.
+# shellcheck disable=SC2329
+check_tunnel_create_lost_response() {
+    make_case_dir
+    data_path="${CASE_DIR}"
+    tunnel_name="homeassistant"
+    CLOUDFLARED_LOG=info
+    local create_calls=0 created=false
+    # The tunnel is created at Cloudflare, but the command reports a failure.
+    cloudflared() {
+        case " $* " in
+            *" create homeassistant "*)
+                create_calls=$((create_calls + 1))
+                created=true
+                return 1
+                ;;
+            *" tunnel token "*)
+                [[ "${created}" == true ]] || return 1
+                printf '{"TunnelID":"created-id"}\n' >"${data_path}/tunnel.json.recovered"
+                ;;
+            *" list --output=json "*) printf '[{"name":"homeassistant"}]\n' ;;
+            *) return 1 ;;
+        esac
+    }
+    sleep() { fail "unexpected retry"; }
+
+    createTunnel
+    assert_eq 1 "${create_calls}" "create attempts"
+    assert_eq created-id "${tunnel_uuid}" "tunnel ID"
 }
 
 check_config() {
@@ -286,9 +329,14 @@ run_test "ingress document" check_ingress_document
 run_test "ingress without primary hostname" check_ingress_without_primary_hostname
 run_test "malformed additional host" check_ingress_rejects_malformed_host
 run_test "failed additional_hosts read" check_failed_additional_hosts_read
+run_test "additional host duplicates external_hostname" check_duplicate_hostname ha.example.com \
+    '{"additional_hosts":[{"hostname":"ha.example.com","service":"http://192.168.1.1"}]}' ha.example.com
+run_test "duplicate additional hosts" check_duplicate_hostname '' \
+    '{"additional_hosts":[{"hostname":"nas.example.com","service":"http://192.168.1.1"},{"hostname":"nas.example.com","service":"http://192.168.1.2"}]}' nas.example.com
 run_test "list ignored remote routing options" check_remote_ignored_routing_options
 run_test "report Cloudflare login failures" check_certificate_login_failures
 run_test "recover existing tunnel credentials" check_tunnel_credentials_recovery
+run_test "tunnel created despite failed create" check_tunnel_create_lost_response
 run_test "valid YAML proxy settings" check_proxy_config \
     $'http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 172.30.33.0/24\n    - fd0c:ac1e:2100::/48' '' ''
 run_test "missing YAML proxy settings" check_proxy_config \
@@ -299,6 +347,14 @@ run_test "storage proxy settings override YAML" check_proxy_config \
     '{"version":2,"data":{"stable":{"use_x_forwarded_for":true,"trusted_proxies":["172.30.33.0/24","fd0c:ac1e:2100::/48"]}}}' ''
 run_test "missing IPv6 trusted proxy" check_proxy_config \
     $'http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 172.30.33.0/24' '' \
+    'Home Assistant may reject Cloudflared requests. Add fd0c:ac1e:2100::/48 under HTTP server > Trusted proxies; see https://github.com/homeassistant-apps/app-cloudflared/blob/main/cloudflared/DOCS.md#http-server'
+run_test "trusted proxy networks containing the app networks" check_proxy_config \
+    $'http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 172.16.0.0/12\n    - FD0C:AC1E::/32' '' ''
+run_test "trusted proxies inside the app networks" check_proxy_config \
+    $'http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 172.30.33.1\n    - 172.30.33.0/25\n    - fd0c:ac1e:2100:1::/64\n    - not-a-network' '' \
+    'Home Assistant may reject Cloudflared requests. Add 172.30.33.0/24 fd0c:ac1e:2100::/48 under HTTP server > Trusted proxies; see https://github.com/homeassistant-apps/app-cloudflared/blob/main/cloudflared/DOCS.md#http-server'
+run_test "single trusted proxy network" check_proxy_config \
+    $'http:\n  use_x_forwarded_for: true\n  trusted_proxies: 172.30.0.0/16' '' \
     'Home Assistant may reject Cloudflared requests. Add fd0c:ac1e:2100::/48 under HTTP server > Trusted proxies; see https://github.com/homeassistant-apps/app-cloudflared/blob/main/cloudflared/DOCS.md#http-server'
 run_test "storage without proxy settings uses YAML" check_proxy_config \
     $'http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 172.30.33.0/24' '{"version":2,"data":{}}' \
