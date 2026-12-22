@@ -121,12 +121,15 @@ routing is configured in Cloudflare; local routing options are ignored.
 Post-quantum cryptography, run parameters and the log level still apply.
 
 The app recommends storing the token in Home Assistant's top-level
-`/config/secrets.yaml` instead of directly in the app configuration:
+`secrets.yaml` instead of directly in the app configuration. The current config
+directory is `/homeassistant`; `/config` remains available as a compatibility
+path:
 
 1. Make sure Home Assistant Supervisor is version **2026.09.3 or newer**.
    Supervisor versions 2025.09.2 through 2026.09.2 could save a resolved
    secret value instead of its reference.
-1. Add the token to `/config/secrets.yaml`:
+1. Add the token to `/homeassistant/secrets.yaml` (or the compatibility path
+   `/config/secrets.yaml`):
 
    ```yaml
    cloudflared_tunnel_token: "paste-your-tunnel-token-here"
