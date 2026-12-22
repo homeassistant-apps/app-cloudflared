@@ -126,22 +126,21 @@ The app recommends storing the token in Home Assistant's top-level
 1. Make sure Home Assistant Supervisor is version **2026.09.3 or newer**.
    Supervisor versions 2025.09.2 through 2026.09.2 could save a resolved
    secret value instead of its reference.
-2. Add the token to `/config/secrets.yaml`:
+1. Add the token to `/config/secrets.yaml`:
 
    ```yaml
    cloudflared_tunnel_token: "paste-your-tunnel-token-here"
    ```
 
-3. Wait about one minute for Home Assistant to reload its secrets.
-4. In the app's YAML configuration, set:
+1. Wait about one minute for Home Assistant to reload its secrets.
+1. In the app's YAML configuration, set the token, save, and restart the app:
 
    ```yaml
    tunnel_token: "!secret cloudflared_tunnel_token"
    ```
 
-   In YAML mode, the quotes around the `!secret` reference are optional.
-5. Save the configuration and restart the app. The startup log should say
-   `Using tunnel_token from Home Assistant secrets.`
+   In YAML mode, the quotes around the `!secret` reference are optional. The
+   startup log should say `Using tunnel_token from Home Assistant secrets.`
 
 If you entered a secret reference while running Supervisor 2025.09.2 through
 2026.09.2, update Supervisor and save the reference again. The old value may
