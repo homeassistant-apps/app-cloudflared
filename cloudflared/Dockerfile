@@ -10,6 +10,12 @@ ARG BUILD_ARCH="amd64"
 ARG YQ_VERSION="4.54.1-r1"
 # renovate: datasource=github-releases depName=cloudflared packageName=cloudflare/cloudflared versioning=loose
 ARG CLOUDFLARED_VERSION="2026.12.2"
+# SHA256 of the cloudflared-linux-* binaries of CLOUDFLARED_VERSION. Renovate
+# updates them with the version; keep digestVersion equal to it.
+# renovate: datasource=github-release-attachments depName=cloudflared packageName=cloudflare/cloudflared versioning=loose digestVersion=2026.12.2
+ARG CLOUDFLARED_SHA256_AMD64="758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2"
+# renovate: datasource=github-release-attachments depName=cloudflared packageName=cloudflare/cloudflared versioning=loose digestVersion=2026.12.2
+ARG CLOUDFLARED_SHA256_AARCH64="4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947"
 
 # Install yq and cloudflared before copying the runtime scripts, so editing
 # a script does not invalidate the dependency layer
