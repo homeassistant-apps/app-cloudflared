@@ -327,13 +327,14 @@ the tunnel name or the app's internal hostname.
 
 **Note**: _These parameters are added to the by default present parameters
 "no-autoupdate" and "metrics". Additionally, for a locally managed
-tunnel "origincert" and "config" are added while "token" is added
-for remote managed tunnels. You cannot override these parameters with this
-option._
+tunnel "origincert" and "config" are added while the token is passed via the
+`TUNNEL_TOKEN` environment variable for remote managed tunnels. You cannot
+override these parameters with this option._
 
 **Note**: _If you are using an option that requires a path, you can use /config
-as root. This path can be accessed, for example, via the VS-code app via
-/app_configs._
+as root. Inside this app, /config is the app's own configuration folder, not
+the Home Assistant configuration directory. This folder can be accessed, for
+example, via the VS-code app via /app_configs._
 
 ```yaml
 run_parameters:
