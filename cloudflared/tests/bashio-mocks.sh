@@ -52,6 +52,13 @@ bashio::app.config() {
     fi
 }
 
+bashio::app.options() {
+    if [[ -z "${TEST_STORED_OPTIONS+x}" ]]; then
+        return 1
+    fi
+    printf '%s' "${TEST_STORED_OPTIONS}"
+}
+
 bashio::var.is_empty() {
     [[ -z "${1:-}" ]]
 }

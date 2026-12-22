@@ -30,7 +30,9 @@ done
 # Check if we run local or remote managed tunnel and set related options
 if withSafeConfig bashio::config.has_value 'tunnel_token'; then
     bashio::log.trace "bashio::config.has_value 'tunnel_token'"
-    options+=(run --token="$(withSafeConfig bashio::config 'tunnel_token')")
+    TUNNEL_TOKEN=$(withSafeConfig bashio::config 'tunnel_token')
+    export TUNNEL_TOKEN
+    options+=(run)
 else
     # The config written by the prepare service names the tunnel by its ID
     bashio::log.debug "using ${CLOUDFLARED_CONFIG_FILE} config file"

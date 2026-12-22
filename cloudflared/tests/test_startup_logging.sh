@@ -16,7 +16,7 @@ fi
 TEST_DIR="$(mktemp -d)"
 CACHE_DIR="${TEST_DIR}/cache"
 mkdir "${CACHE_DIR}"
-trap 'rm -f -- "${TEST_DIR}/startup.log" "${TEST_DIR}/tunnel.json" "${CACHE_DIR}/addons.self.options.config.cache" /tmp/config.json; rmdir -- "${CACHE_DIR}" "${TEST_DIR}"' EXIT
+trap 'rm -f -- "${TEST_DIR}/startup.log" "${TEST_DIR}/tunnel.json" "${CACHE_DIR}"/addons.self.*.cache /tmp/config.json; rmdir -- "${CACHE_DIR}" "${TEST_DIR}"' EXIT
 
 # shellcheck source=./test-helpers.sh
 source "${SCRIPT_DIR}/test-helpers.sh"
@@ -25,6 +25,16 @@ source "${ROOT_DIR}/rootfs/etc/s6-overlay/s6-rc.d/prepare/run.sh"
 
 # Keep the real API, cache, config and logging helpers; replace network transport.
 curl() {
+    local arg stored_options="${TEST_STORED_OPTIONS:-}"
+    [[ -n "${stored_options}" ]] || stored_options='{}'
+    for arg in "$@"; do
+        case "${arg}" in
+            */addons/self/info*)
+                printf '{"result":"ok","data":{"options":%s}}\n200' "${stored_options}"
+                return
+                ;;
+        esac
+    done
     printf '{"result":"ok","data":%s}\n200' "${TEST_APP_CONFIG}"
 }
 
@@ -45,14 +55,15 @@ getent() { :; }
 checkConnectivity() { :; }
 
 for level in info debug trace; do
-    for mode in remote local failed-read; do
-        rm -f -- "${CACHE_DIR}/addons.self.options.config.cache" "${TEST_DIR}/tunnel.json"
+    for mode in remote remote-secret empty-secret local failed-read; do
+        rm -f -- "${CACHE_DIR}"/addons.self.*.cache "${TEST_DIR}/tunnel.json"
 
         # Do not put the subshell in an if: that disables errexit inside it.
         set +e
         (
             set -e
             builtin exec {LOG_FD}>&1
+            unset TUNNEL_TOKEN
             bashio::log.level "${level}"
             expected_log_level="${__BASHIO_LOG_LEVEL}"
 
@@ -69,9 +80,22 @@ for level in info debug trace; do
 
                 if [[ "${mode}" == "remote" ]]; then
                     TEST_APP_CONFIG=$(jq -c '.tunnel_token = "SYNTHETIC_TUNNEL_TOKEN"' <<<"${TEST_APP_CONFIG}")
+                    TEST_STORED_OPTIONS='{"tunnel_token":"SYNTHETIC_TUNNEL_TOKEN"}'
                     ( main )
-                    expected_args+=(run --token=SYNTHETIC_TUNNEL_TOKEN)
+                    expected_args+=(run)
+                elif [[ "${mode}" == "remote-secret" ]]; then
+                    TEST_APP_CONFIG=$(jq -c '.tunnel_token = "SYNTHETIC_TUNNEL_TOKEN"' <<<"${TEST_APP_CONFIG}")
+                    TEST_STORED_OPTIONS='{"tunnel_token":"!secret cloudflared_tunnel_token"}'
+                    ( main )
+                    expected_args+=(run)
+                elif [[ "${mode}" == "empty-secret" ]]; then
+                    TEST_APP_CONFIG=$(jq -c '.tunnel_token = ""' <<<"${TEST_APP_CONFIG}")
+                    TEST_STORED_OPTIONS='{"tunnel_token":"!secret cloudflared_tunnel_token"}'
+                    main_status=0
+                    ( main ) || main_status=$?
+                    [[ "${main_status}" -ne 0 ]] || fail "Empty secret unexpectedly started"
                 else
+                    TEST_STORED_OPTIONS='{}'
                     TEST_APP_CONFIG=$(jq -c '. + {
                         external_hostname: "example.com",
                         additional_hosts: [{
@@ -103,8 +127,15 @@ for level in info debug trace; do
                 # Called by the sourced startup script.
                 # shellcheck disable=SC2329
                 exec() { TEST_COMMAND_ARGS=("$@"); }
-                source "${ROOT_DIR}/rootfs/run.sh"
-                assert_eq "${expected_args[*]@Q}" "${TEST_COMMAND_ARGS[*]@Q}" "launch arguments"
+                if [[ "${mode}" != "empty-secret" ]]; then
+                    source "${ROOT_DIR}/rootfs/run.sh"
+                    assert_eq "${expected_args[*]@Q}" "${TEST_COMMAND_ARGS[*]@Q}" "launch arguments"
+                    if [[ "${mode}" == "local" ]]; then
+                        [[ -z "${TUNNEL_TOKEN:-}" ]] || fail "Local tunnel unexpectedly set TUNNEL_TOKEN"
+                    else
+                        [[ "${TUNNEL_TOKEN:-}" == "SYNTHETIC_TUNNEL_TOKEN" ]] || fail "Remote token was not passed through TUNNEL_TOKEN"
+                    fi
+                fi
             fi
 
             [[ "${__BASHIO_LOG_LEVEL}" == "${expected_log_level}" ]] || fail "App log level was changed"
@@ -123,6 +154,9 @@ for level in info debug trace; do
         if [[ "${mode}" == "failed-read" ]]; then
             grep -q 'Failed to get addon config from Supervisor API' "${TEST_DIR}/startup.log" ||
                 fail "Configuration-read error message was hidden"
+        elif [[ "${mode}" == "empty-secret" ]]; then
+            grep -q 'secret referenced by tunnel_token is empty' "${TEST_DIR}/startup.log" ||
+                fail "Empty secret error message was hidden"
         else
             grep -q 'Connecting Cloudflare Tunnel' "${TEST_DIR}/startup.log" ||
                 fail "Startup status message was hidden"

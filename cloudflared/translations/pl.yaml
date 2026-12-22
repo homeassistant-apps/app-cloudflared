@@ -45,6 +45,7 @@ configuration:
       Użyj tej opcji, jeśli konfigurujesz tunel w Cloudflare Dashboard.
       Routing jest wtedy zarządzany w Cloudflare, a opcje routingu są
       ignorowane. Kryptografia postkwantowa, parametry uruchomienia i poziom
-      dziennika nadal obowiązują.
+      dziennika nadal obowiązują. Zalecane: przechowuj token w sekretach Home
+      Assistant i odwołuj się do niego przez `!secret cloudflared_tunnel_token`.
 network:
   36500/tcp: Metrics Web Interface (36500/tcp)

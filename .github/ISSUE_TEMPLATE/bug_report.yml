@@ -52,15 +52,16 @@ body:
     attributes:
       label: App YAML Configuration
       description: |
-        Please provide your whole app configuration as YAML.
-        Remove your `tunnel_token` and any other information you do not want to share before posting.
+        Please provide your whole app configuration as YAML. A `!secret` reference
+        such as `!secret cloudflared_tunnel_token` is safe to share, but remove
+        any plain-text `tunnel_token` and other information you do not want to share.
       render: yaml
   - type: textarea
     attributes:
       label: Anything in the logs that might be useful for us?
       description: >-
-        Copy and paste the complete log. Remove any `tunnel_token` and
-        Cloudflare login URLs before posting.
+        Copy and paste the complete log. Remove any tunnel token and Cloudflare
+        login URLs before posting.
       render: txt
   - type: textarea
     validations:
