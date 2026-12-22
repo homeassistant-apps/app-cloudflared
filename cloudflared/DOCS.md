@@ -53,7 +53,8 @@ A tunnel should now be listed in your Cloudflare Zero Trust dashboard.
 Please review the additional configuration options below.
 If the local tunnel credentials are missing, the app attempts to retrieve them
 from Cloudflare before creating a new tunnel. This recovery requires a tunnel
-created with cloudflared 2022.3.0 or later.
+created with cloudflared 2022.3.0 or later. It is also used when creating the
+tunnel fails, in case Cloudflare created the tunnel before the error.
 
 ### Remote tunnel app setup (advanced)
 

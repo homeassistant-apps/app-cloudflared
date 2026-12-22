@@ -469,13 +469,22 @@ hasTunnel() {
 }
 
 # ------------------------------------------------------------------------------
+# Helper: Creates the tunnel once. A failed attempt may still have created it at
+# Cloudflare, e.g. if the response was lost, so then fetch its credentials.
+# ------------------------------------------------------------------------------
+createOrRecoverTunnel() {
+    cloudflared --origincert="${data_path}/cert.pem" --cred-file="${data_path}/tunnel.json" tunnel --loglevel "${CLOUDFLARED_LOG}" create "${tunnel_name}" ||
+        recoverTunnel
+}
+
+# ------------------------------------------------------------------------------
 # Create Cloudflare Tunnel with name from HA-App-Config
 # ------------------------------------------------------------------------------
 createTunnel() {
     bashio::log.trace "${FUNCNAME[0]}"
     bashio::log.info "Creating new tunnel..."
 
-    if ! runWithRetry "create tunnel" cloudflared --origincert="${data_path}/cert.pem" --cred-file="${data_path}/tunnel.json" tunnel --loglevel "${CLOUDFLARED_LOG}" create "${tunnel_name}"; then
+    if ! runWithRetry "create tunnel" createOrRecoverTunnel; then
         bashio::exit.nok "Failed to create tunnel after multiple attempts.
     Please check the Cloudflare Zero Trust Dashboard for an existing tunnel with the name ${tunnel_name} and delete it:
     Visit https://one.dash.cloudflare.com, then click on Networks -> Tunnels"
@@ -523,7 +532,6 @@ recoverTunnel() {
     fi
 
     rm -f -- "${recovered_credentials}"
-    bashio::log.notice "Could not recover credentials for '${tunnel_name}'; attempting to create a new tunnel."
     return 1
 }
 
@@ -689,6 +697,7 @@ main() {
         if recoverTunnel; then
             hasTunnel || bashio::exit.nok "Failed to verify recovered tunnel credentials."
         else
+            bashio::log.notice "Could not recover credentials for '${tunnel_name}'; attempting to create a new tunnel."
             createTunnel
         fi
     fi
