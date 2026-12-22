@@ -62,6 +62,18 @@ check_failed_additional_hosts_read() {
     assert_eq "ERROR: Unable to read configured additional_hosts." "${output}" "error"
 }
 
+# The app config mock is called indirectly by validateConfigAndSetVars.
+# shellcheck disable=SC2329
+check_duplicate_hostname() {
+    TEST_CONFIG=([external_hostname]="$1" [additional_hosts]="configured")
+    TEST_APP_CONFIG="$2"
+    local output status=0
+    output=$(validateConfigAndSetVars 2>&1) || status=$?
+    assert_eq 1 "${status}" "exit status"
+    assert_eq "ERROR: '$3' is configured more than once. Each hostname in 'external_hostname' and 'additional_hosts' must be unique." \
+        "${output}" "error"
+}
+
 # logIgnoredRoutingOptions only reads fixed option names and must not log values.
 # shellcheck disable=SC2329
 check_remote_ignored_routing_options() {
@@ -286,6 +298,10 @@ run_test "ingress document" check_ingress_document
 run_test "ingress without primary hostname" check_ingress_without_primary_hostname
 run_test "malformed additional host" check_ingress_rejects_malformed_host
 run_test "failed additional_hosts read" check_failed_additional_hosts_read
+run_test "additional host duplicates external_hostname" check_duplicate_hostname ha.example.com \
+    '{"additional_hosts":[{"hostname":"ha.example.com","service":"http://192.168.1.1"}]}' ha.example.com
+run_test "duplicate additional hosts" check_duplicate_hostname '' \
+    '{"additional_hosts":[{"hostname":"nas.example.com","service":"http://192.168.1.1"},{"hostname":"nas.example.com","service":"http://192.168.1.2"}]}' nas.example.com
 run_test "list ignored remote routing options" check_remote_ignored_routing_options
 run_test "report Cloudflare login failures" check_certificate_login_failures
 run_test "recover existing tunnel credentials" check_tunnel_credentials_recovery

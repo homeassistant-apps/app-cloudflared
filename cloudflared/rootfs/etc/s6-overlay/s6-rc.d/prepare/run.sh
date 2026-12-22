@@ -225,6 +225,8 @@ validateConfigAndSetVars() {
         local additional_host
         local hostname
         local service
+        local -A seen_hostnames=()
+        [[ -z "${external_hostname}" ]] || seen_hostnames["${external_hostname}"]=1
         for additional_host in "${additional_hosts[@]}"; do
             bashio::log.debug "Checking configured additional host..."
             hostname=$(jq -r '.hostname' <<<"${additional_host}")
@@ -239,6 +241,11 @@ validateConfigAndSetVars() {
             if ! [[ ${hostname} =~ ${validHostnameRegex} ]]; then
                 bashio::exit.nok "'${hostname}' in 'additional_hosts' is not a valid hostname. Please make sure not to include the protocol (e.g. 'https://') nor the port (e.g. ':8123') and only use lowercase characters in the 'hostname'."
             fi
+            # Cloudflared would silently use only the first route for a hostname
+            if [[ -n "${seen_hostnames[${hostname}]:-}" ]]; then
+                bashio::exit.nok "'${hostname}' is configured more than once. Each hostname in 'external_hostname' and 'additional_hosts' must be unique."
+            fi
+            seen_hostnames["${hostname}"]=1
             if [[ -z "${service}" ]]; then
                 bashio::exit.nok "'service' in 'additional_hosts' for hostname ${hostname} is empty, please enter a valid String"
             fi
