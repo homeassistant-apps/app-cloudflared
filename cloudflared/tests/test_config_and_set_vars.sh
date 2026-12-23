@@ -227,6 +227,45 @@ check_mock_config() {
     assert_eq $'{"hostname":"one.example"}\n{"hostname":"two.example"}' "${hosts}" "compact JSON objects"
 }
 
+check_tunnel_token_storage() {
+    local stored_token="$1" resolved_token="$2" expected_status="$3" expected_message="$4"
+    local output status=0
+    TEST_STORED_OPTIONS=$(jq -cn --arg token "${stored_token}" '{tunnel_token: $token}')
+    TEST_CONFIG[tunnel_token]="${resolved_token}"
+    # Called indirectly by checkTunnelTokenStorage.
+    # shellcheck disable=SC2329
+    bashio::log.info() { printf '%s\n' "$*"; }
+    # shellcheck disable=SC2329
+    bashio::log.notice() { printf '%s\n' "$*"; }
+    output=$(checkTunnelTokenStorage 2>&1) || status=$?
+    assert_eq "${expected_status}" "${status}" "storage check status"
+    if [[ -n "${expected_message}" ]]; then
+        [[ "${output}" == *"${expected_message}"* ]] ||
+            { printf "FAIL: expected message '%s', got '%s'\n" "${expected_message}" "${output}" >&2; return 1; }
+    fi
+    if [[ -n "${resolved_token}" && "${output}" == *"${resolved_token}"* ]]; then
+        printf 'FAIL: storage check exposed the resolved token\n' >&2
+        return 1
+    fi
+}
+
+check_local_tunnel_token_storage() {
+    local output
+    TEST_STORED_OPTIONS='{}'
+    unset 'TEST_CONFIG[tunnel_token]'
+    output=$(checkTunnelTokenStorage 2>&1)
+    assert_eq "" "${output}" "local tunnel output"
+}
+
+check_tunnel_token_storage_read_failure() {
+    unset TEST_STORED_OPTIONS
+    local output status=0
+    output=$(checkTunnelTokenStorage 2>&1) || status=$?
+    assert_eq 1 "${status}" "storage read failure status"
+    [[ "${output}" == *"Unable to inspect the stored tunnel_token option."* ]] ||
+        { printf 'FAIL: storage read failure was not reported\n' >&2; return 1; }
+}
+
 # Mocks in this case are called indirectly by runWithRetry.
 # shellcheck disable=SC2329
 check_retry_exhaustion() {
@@ -306,6 +345,12 @@ check_create_dns() {
 }
 
 run_test "Bashio JSON queries" check_mock_config
+run_test "local tunnel token storage" check_local_tunnel_token_storage
+run_test "plain-text tunnel token notice" check_tunnel_token_storage "plaintext-token" "plaintext-token" 0 "stored in plain text"
+run_test "secret tunnel token accepted" check_tunnel_token_storage "!secret cloudflared_tunnel_token" "resolved-secret-token" 0 "Using tunnel_token from Home Assistant secrets"
+run_test "empty tunnel secret rejected" check_tunnel_token_storage "!secret cloudflared_tunnel_token" "" 1 "secret referenced by tunnel_token is empty"
+run_test "malformed tunnel secret reference rejected" check_tunnel_token_storage "!secretfoo" "!secretfoo" 1 "not a secret reference"
+run_test "tunnel token storage read failure" check_tunnel_token_storage_read_failure
 run_test "retry exhaustion skips final backoff" check_retry_exhaustion
 run_test "retry succeeds after transient failures" check_retry_transient_failure
 run_test "v1 HTTP storage" check_config config-basic.yaml http-v1.json http://homeassistant:80

@@ -45,6 +45,8 @@ configuration:
       Gebruik deze optie als je de tunnel met het Cloudflare Dashboard
       instelt. De routering wordt dan in Cloudflare beheerd en de
       routeringsopties worden genegeerd. Post-quantumcryptografie,
-      run-parameters en het logniveau blijven van toepassing.
+      run-parameters en het logniveau blijven van toepassing. Aanbevolen:
+      bewaar het token in Home Assistant-secrets en verwijs ernaar met
+      `!secret cloudflared_tunnel_token`.
 network:
   36500/tcp: Webinterface voor statistieken (36500/tcp)

@@ -664,6 +664,47 @@ setCloudflaredLogLevel() {
 
 }
 
+# ------------------------------------------------------------------------------
+# Check how the remote tunnel token is stored
+# ------------------------------------------------------------------------------
+checkTunnelTokenStorage() {
+    bashio::log.trace "${FUNCNAME[0]}"
+
+    local docs_url="https://github.com/homeassistant-apps/app-cloudflared/blob/main/cloudflared/DOCS.md#option-tunnel_token"
+    local stored_options stored_token
+    if ! stored_options=$(withSafeConfig bashio::app.options); then
+        bashio::exit.nok "Unable to inspect the stored tunnel_token option."
+    fi
+
+    if ! stored_token=$(jq -er '
+        if type == "object" then
+            (.tunnel_token // "" | strings)
+        else
+            error("Expected an options object")
+        end
+    ' <<<"${stored_options}"); then
+        bashio::exit.nok "Unable to parse the stored tunnel_token option."
+    fi
+
+    case "${stored_token}" in
+        "")
+            return 0
+            ;;
+        "!secret "*)
+            if withSafeConfig bashio::config.is_empty 'tunnel_token'; then
+                bashio::exit.nok "The secret referenced by tunnel_token is empty. Set the token in secrets.yaml; see ${docs_url}"
+            fi
+            bashio::log.info "Using tunnel_token from Home Assistant secrets."
+            ;;
+        "!"*)
+            bashio::exit.nok "tunnel_token starts with '!' but is not a secret reference. Use exactly '!secret <name>'; see ${docs_url}"
+            ;;
+        *)
+            bashio::log.notice "tunnel_token is stored in plain text in the app configuration. Consider moving it to Home Assistant secrets; see ${docs_url}"
+            ;;
+    esac
+}
+
 # ==============================================================================
 # RUN LOGIC
 # ------------------------------------------------------------------------------
@@ -671,6 +712,7 @@ main() {
     bashio::log.trace "${FUNCNAME[0]}"
 
     setCloudflaredLogLevel
+    checkTunnelTokenStorage
 
     # Run connectivity checks if debug mode activated
     if bashio::debug; then

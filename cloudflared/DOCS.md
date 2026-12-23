@@ -65,7 +65,8 @@ Trust Dashboard and provide the token to the app.
    [described below](#http-server)
 1. Create a Cloudflare Tunnel in the Cloudflare Zero Trust dashboard following
    [this how-to][app-remote-tunnel]
-1. Set `tunnel_token` app option to your [tunnel token][create-remote-managed-tunnel]
+1. Set the `tunnel_token` app option to your [tunnel token][create-remote-managed-tunnel],
+   preferably using [Home Assistant secrets](#option-tunnel_token)
    (routing is managed in Cloudflare; [`post_quantum`](#option-post_quantum),
    [`run_parameters`](#option-run_parameters) and
    [`log_level`](#option-log_level) still apply)
@@ -91,6 +92,7 @@ options are ignored.
 - [`tunnel_name`](#option-tunnel_name)
 - [`catch_all_service`](#option-catch_all_service)
 - [`nginx_proxy_manager`](#option-nginx_proxy_manager)
+- [`tunnel_token`](#option-tunnel_token)
 - [`post_quantum`](#option-post_quantum)
 - [`run_parameters`](#option-run_parameters)
 - [`log_level`](#option-log_level)
@@ -111,6 +113,57 @@ additional_hosts:
 ```
 
 **Note**: _This is just an example, don't copy and paste it! Create your own!_
+
+### Option: `tunnel_token`
+
+Use this option to connect to a remotely managed Cloudflare Tunnel. When set,
+routing is configured in Cloudflare; local routing options are ignored.
+Post-quantum cryptography, run parameters and the log level still apply.
+
+The app recommends storing the token in Home Assistant's top-level
+`secrets.yaml` instead of directly in the app configuration. The current config
+directory is `/homeassistant`; `/config` remains available as a compatibility
+path:
+
+1. Make sure Home Assistant Supervisor is version **2026.09.3 or newer**.
+   Supervisor versions 2025.09.2 through 2026.09.2 could save a resolved
+   secret value instead of its reference.
+1. Add the token to `/homeassistant/secrets.yaml` (or the compatibility path
+   `/config/secrets.yaml`):
+
+   ```yaml
+   cloudflared_tunnel_token: "paste-your-tunnel-token-here"
+   ```
+
+1. Wait about one minute for Home Assistant to reload its secrets.
+1. In the app's YAML configuration, set the token, save, and restart the app:
+
+   ```yaml
+   tunnel_token: "!secret cloudflared_tunnel_token"
+   ```
+
+   In YAML mode, the quotes around the `!secret` reference are optional. The
+   startup log should say `Using tunnel_token from Home Assistant secrets.`
+
+If you entered a secret reference while running Supervisor 2025.09.2 through
+2026.09.2, update Supervisor and save the reference again. The old value may
+already have been stored as plain text. Consider rotating the token in the
+Cloudflare Zero Trust dashboard after migrating, especially if it has appeared
+in a backup or issue report.
+
+An `Unknown secret` error usually means the name is misspelled or Home
+Assistant has not reloaded the new secret yet. An error that says the secret
+is empty means the corresponding value in `secrets.yaml` is blank. A token
+reference beginning with `!` must use the exact form `!secret <name>`.
+
+Home Assistant secrets reduce accidental exposure; they are not encryption.
+The resolved token is still available to the app at runtime and in
+`/data/options.json` and backups. It is passed to cloudflared through the
+`TUNNEL_TOKEN` environment variable rather than its command-line arguments.
+The `secrets.yaml` file is also included in full Home Assistant backups.
+
+When sharing configuration for support, a `!secret` reference is safe to
+share, but never include the referenced value from `secrets.yaml`.
 
 ### Option: `external_hostname`
 
@@ -274,13 +327,14 @@ the tunnel name or the app's internal hostname.
 
 **Note**: _These parameters are added to the by default present parameters
 "no-autoupdate" and "metrics". Additionally, for a locally managed
-tunnel "origincert" and "config" are added while "token" is added
-for remote managed tunnels. You cannot override these parameters with this
-option._
+tunnel "origincert" and "config" are added while the token is passed via the
+`TUNNEL_TOKEN` environment variable for remote managed tunnels. You cannot
+override these parameters with this option._
 
 **Note**: _If you are using an option that requires a path, you can use /config
-as root. This path can be accessed, for example, via the VS-code app via
-/app_configs._
+as root. Inside this app, /config is the app's own configuration folder, not
+the Home Assistant configuration directory. This folder can be accessed, for
+example, via the VS-code app via /app_configs._
 
 ```yaml
 run_parameters:

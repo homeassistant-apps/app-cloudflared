@@ -33,6 +33,7 @@ exec() {
 check_launch() {
     local mode="$1" list="$2"
     local -a parameters=() expected=(cloudflared tunnel --no-autoupdate --metrics=0.0.0.0:36500)
+    unset TUNNEL_TOKEN
     case "${list}" in
         populated)
             parameters=(
@@ -54,13 +55,18 @@ check_launch() {
 
     if [[ "${mode}" == "remote" ]]; then
         TEST_CONFIG[tunnel_token]="SYNTHETIC_TUNNEL_TOKEN"
-        expected+=(run --token=SYNTHETIC_TUNNEL_TOKEN)
+        expected+=(run)
     else
         expected+=(--origincert=/data/cert.pem --config=/tmp/config.json run)
     fi
 
     source "${ROOT_DIR}/rootfs/run.sh"
     assert_eq "${expected[*]@Q}" "${COMMAND_ARGS[*]@Q}" "launch arguments"
+    if [[ "${mode}" == "remote" ]]; then
+        assert_eq "SYNTHETIC_TUNNEL_TOKEN" "${TUNNEL_TOKEN:-}" "remote token environment"
+    else
+        assert_eq "" "${TUNNEL_TOKEN:-}" "local token environment"
+    fi
 }
 
 check_prepare_log_level() {
