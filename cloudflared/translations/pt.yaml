@@ -44,7 +44,9 @@ configuration:
       Cloudflare. O encaminhamento passa a ser gerido na Cloudflare e as opções
       de encaminhamento são ignoradas. A criptografia pós-quântica, os
       parâmetros de execução e o nível de logging continuam a aplicar-se.
-      Recomendado: guarde o token nos segredos do Home Assistant e faça
-      referência a ele com `!secret cloudflared_tunnel_token`.
+      Recomendado: deixe este campo vazio e guarde o token no ficheiro
+      `tunnel_token` da pasta de configuração desta app. Também pode fazer
+      referência a um segredo do Home Assistant com
+      `!secret cloudflared_tunnel_token`.
 network:
   36500/tcp: Interface web para as métricas (36500/tcp)

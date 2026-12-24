@@ -44,7 +44,9 @@ configuration:
       Use this option if you set up the tunnel in the Cloudflare Dashboard.
       Routing is then managed in Cloudflare and the routing options are
       ignored. Post-quantum cryptography, run parameters and the log level
-      still apply. Recommended: store the token in Home Assistant secrets and
-      reference it as `!secret cloudflared_tunnel_token`.
+      still apply. Recommended: leave this empty and save the token in the
+      file `tunnel_token` in this app's configuration folder instead. You can
+      also reference a Home Assistant secret with
+      `!secret cloudflared_tunnel_token`.
 network:
   36500/tcp: Metrics Web Interface (36500/tcp)

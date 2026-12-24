@@ -44,8 +44,10 @@ configuration:
       Wird verwendet, wenn der Tunnel im Cloudflare Dashboard eingerichtet
       wird. Das Routing wird dann in Cloudflare verwaltet und die
       Routing-Optionen werden ignoriert. Post-Quantum-Kryptographie,
-      Laufzeitparameter und Log Level gelten weiterhin. Empfehlung: Speichere
-      das Token in den Home-Assistant-Secrets und verweise mit
-      `!secret cloudflared_tunnel_token` darauf.
+      Laufzeitparameter und Log Level gelten weiterhin. Empfehlung: Lass dieses
+      Feld leer und speichere das Token stattdessen in der Datei
+      `tunnel_token` im Konfigurationsordner dieser App. Alternativ kannst du
+      mit `!secret cloudflared_tunnel_token` auf ein Home-Assistant-Secret
+      verweisen.
 network:
   36500/tcp: Web-Interface für Metriken (36500/tcp)
