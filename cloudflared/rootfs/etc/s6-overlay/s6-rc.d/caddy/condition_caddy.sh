@@ -7,10 +7,6 @@
 # ==============================================================================
 
 # Remotely managed tunnels exit prepare early, so there is no Caddyfile for them
-if bashio::config.true 'use_builtin_proxy'; then
-    if bashio::config.is_empty 'tunnel_token'; then
-        touch /etc/s6-overlay/user-bundles.d/user/contents.d/caddy
-    else
-        bashio::log.warning "use_builtin_proxy is ignored because tunnel_token is set."
-    fi
+if bashio::config.true 'use_builtin_proxy' && bashio::config.is_empty 'tunnel_token'; then
+    touch /etc/s6-overlay/user-bundles.d/user/contents.d/caddy
 fi

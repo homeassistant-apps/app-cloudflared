@@ -1,7 +1,7 @@
 {
 	# We don't use the admin API
 	admin off
-	# There is no need to persist the generate json configuration
+	# There is no need to persist the generated JSON configuration
 	persist_config off
 	# There is no need to attempt installing the root CA
 	skip_install_trust
@@ -36,7 +36,7 @@
 
 # Used for communication between Cloudflared and Caddy
 https://caddy.localhost {
-  tls internal
+	tls internal
 
 	# Used to ensure Caddy is ready before starting Cloudflared
 	respond /healthz 200
@@ -77,9 +77,7 @@ https://caddy.localhost {
 	{{ if .internalOnly }}
 	# Block connections from Cloudflared as service is internal only
 	@cloudflared remote_ip 127.0.0.1 ::1
-	handle @cloudflared {
-		respond 403
-	}
+	respond @cloudflared 403
 	{{ end }}
 	{{ template "proxy" .service }}
 }

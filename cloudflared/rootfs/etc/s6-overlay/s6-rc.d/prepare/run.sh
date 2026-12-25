@@ -515,7 +515,7 @@ logIgnoredRoutingOptions() {
     local -a ignored_options=()
     local option
 
-    for option in external_hostname additional_hosts tunnel_name catch_all_service nginx_proxy_manager; do
+    for option in external_hostname additional_hosts tunnel_name catch_all_service nginx_proxy_manager use_builtin_proxy; do
         if withSafeConfig bashio::config.has_value "${option}"; then
             ignored_options+=("${option}")
         fi
@@ -570,7 +570,7 @@ buildCloudflaredConfig() {
                 (if $hostname == "" then [] else [{hostname: $hostname, service: $ha_service}] end)
                 + ($ARGS.positional | map(
                     .disableChunkedEncoding as $disable_chunked_encoding
-                    | del(.disableChunkedEncoding)
+                    | del(.disableChunkedEncoding, .internalOnly)
                     | if $disable_chunked_encoding == null then .
                       else .originRequest += {disableChunkedEncoding: $disable_chunked_encoding}
                       end

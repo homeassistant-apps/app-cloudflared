@@ -39,13 +39,12 @@ configuration:
     description: >-
       Setzt das "Nginx-Proxy-Manager App" als Catch-All-Dienst.
   use_builtin_proxy:
-    name: Eingebauten Caddy proxy verwenden
+    name: Eingebauten Caddy-Proxy verwenden
     description: >-
       Die Verbindung zu Home Assistant und zusätzlichen Hosts wird über den
       eingebauten Caddy-Proxy hergestellt. Dies ermöglicht einen einheitlichen
       Zugang zu Home Assistant und zusätzlichen Hosts auch innerhalb Ihres
       lokalen Netzwerks. Lesen Sie die Dokumentation für weitere Details.
-      Diese Option ist standardmäßig deaktiviert.
   tunnel_token:
     name: Cloudflare Tunnel Token
     description: >-

@@ -1,5 +1,10 @@
 #!/command/with-contenv bashio
 # shellcheck shell=bash
+# ==============================================================================
+# Home Assistant App: Cloudflared
+#
+# Runs the built-in Caddy proxy
+# ==============================================================================
 
 bashio::log.info "Starting Caddy..."
 # -n 0: keep checking until timeout-up, not just for the default 7 tries

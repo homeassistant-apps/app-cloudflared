@@ -42,7 +42,6 @@ configuration:
       החיבור ל-Home Assistant ומארחים נוספים יתבצע דרך ה-Caddy proxy המובנה.
       זה מאפשר גישה מאוחדת ל-Home Assistant ומארחים נוספים גם בתוך הרשת
       המקומית שלך. קרא את התיעוד לפרטים נוספים.
-      אפשרות זו מושבתת כברירת מחדל.
   tunnel_token:
     name: אסימון מנהרת Cloudflare
     description: >-

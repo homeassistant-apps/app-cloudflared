@@ -8,7 +8,7 @@
 # Services that Caddy proxies, matched case-insensitively. Anything else, like
 # ssh://, h2c:// (raw TCP to cloudflared), hello_world or a unix socket, goes
 # from cloudflared straight to it.
-IS_HTTP='^https?://'
+HTTP_SERVICE_REGEX='^https?://'
 # Hostnames that Cloudflare gets a 403 for, set by setupBuiltinProxy
 blocked_hostnames=()
 
@@ -16,6 +16,7 @@ blocked_hostnames=()
 # Writes and validates the Caddyfile
 # ------------------------------------------------------------------------------
 configureCaddy() {
+    bashio::log.trace "${FUNCNAME[0]}"
     bashio::log.info "Configuring built-in Caddy proxy..."
 
     local auto_https=false port
@@ -28,14 +29,13 @@ configureCaddy() {
         bashio::log.info "Port 443/tcp is not exposed on host port 443, not enabling automatic HTTPS for the local proxy"
     fi
 
-    bashio::log.info "Generating Caddyfile..."
     jq -n \
         --argjson auto_https "${auto_https}" \
         --arg ha_external_hostname "${external_hostname}" \
         --arg ha_service_url "${ha_url}" \
-        --arg is_http "${IS_HTTP}" \
+        --arg http_regex "${HTTP_SERVICE_REGEX}" \
         '{$auto_https, $ha_external_hostname, $ha_service_url,
-          additional_hosts: ($ARGS.positional | map(select(.service | test($is_http; "i"))))}' \
+          additional_hosts: ($ARGS.positional | map(select(.service | test($http_regex; "i"))))}' \
         --jsonargs "${additional_hosts[@]}" |
         tempio -template /etc/caddy/Caddyfile.gtpl -out /etc/caddy/Caddyfile
 
@@ -43,7 +43,6 @@ configureCaddy() {
     caddy fmt --overwrite --config /etc/caddy/Caddyfile || bashio::exit.nok "Caddyfile formatting failed, please check the logs above."
     caddy validate --config /etc/caddy/Caddyfile || bashio::exit.nok "Caddyfile validation failed, please check the logs above."
 
-    bashio::log.info "Adding host entry for communication between Cloudflared and Caddy..."
     echo "127.0.0.1 caddy.localhost" >>/etc/hosts
 }
 
@@ -53,6 +52,7 @@ configureCaddy() {
 # additional_hosts to blocked_hostnames: no DNS entry, and Cloudflare gets a 403.
 # ------------------------------------------------------------------------------
 setupBuiltinProxy() {
+    bashio::log.trace "${FUNCNAME[0]}"
     use_builtin_proxy=false
     if withSafeConfig bashio::config.true 'use_builtin_proxy'; then
         use_builtin_proxy=true
@@ -71,8 +71,8 @@ setupBuiltinProxy() {
         # TODO: drop the "name." entry once https://github.com/cloudflare/cloudflared/pull/1853
         # is merged, released and in this app's cloudflared
         blocked_hostnames+=("${hostname}.")
-        if [[ "${use_builtin_proxy}" == "true" ]] &&
-            jq -e --arg is_http "${IS_HTTP}" '.service | test($is_http; "i")' <<<"${host}" >/dev/null; then
+        if bashio::var.true "${use_builtin_proxy}" &&
+            jq -e --arg http_regex "${HTTP_SERVICE_REGEX}" '.service | test($http_regex; "i")' <<<"${host}" >/dev/null; then
             routed_hosts+=("${host}")
         else
             blocked_hostnames+=("${hostname}")
@@ -80,7 +80,7 @@ setupBuiltinProxy() {
     done
     additional_hosts=("${routed_hosts[@]}")
 
-    if [[ "${use_builtin_proxy}" == "true" ]]; then
+    if bashio::var.true "${use_builtin_proxy}"; then
         configureCaddy
     fi
 }
@@ -96,10 +96,9 @@ applyProxyToIngress() {
     jq \
         --argjson proxy "${use_builtin_proxy:-false}" \
         --arg ca "/data/caddy/pki/authorities/local/root.crt" \
-        --arg is_http "${IS_HTTP}" \
+        --arg http_regex "${HTTP_SERVICE_REGEX}" \
         '.ingress |= map(
-            del(.internalOnly)
-            | if $proxy and .hostname and (.service | test($is_http; "i")) then
+            if $proxy and .hostname and (.service | test($http_regex; "i")) then
                 .service = "https://caddy.localhost"
                 # Caddy has a certificate cloudflared can verify, which allows HTTP/2
                 | .originRequest |= (del(.noTLSVerify) + {caPool: $ca, http2Origin: true})

@@ -42,10 +42,9 @@ configuration:
     name: Use built-in Caddy proxy
     description: >-
       The connection to Home Assistant and additional hosts will be made
-      through the built-in Caddy proxy. This allows a unified access to Home
+      through the built-in Caddy proxy. This allows unified access to Home
       Assistant and additional hosts even within your local network. Read the
       documentation for more details.
-      This option is disabled by default.
   tunnel_token:
     name: Cloudflare Tunnel Token
     description: >-

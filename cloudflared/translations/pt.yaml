@@ -44,7 +44,6 @@ configuration:
       através do proxy Caddy incorporado. Isto permite um acesso unificado
       ao Home Assistant e aos servidores adicionais mesmo dentro da sua rede
       local. Consulte a documentação para mais detalhes.
-      Esta opção está desativada por defeito.
   tunnel_token:
     name: Token do túnel Cloudflare
     description: >-

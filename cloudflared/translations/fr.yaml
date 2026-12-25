@@ -45,7 +45,6 @@ configuration:
       via le proxy Caddy intégré. Cela permet un accès unifié à Home Assistant
       et aux hôtes supplémentaires même au sein de votre réseau local. Lisez
       la documentation pour plus de détails.
-      Cette option est désactivée par défaut.
   tunnel_token:
     name: Token du tunnel Cloudflare
     description: >-
@@ -57,6 +56,6 @@ configuration:
       faire référence avec `!secret cloudflared_tunnel_token`.
 network:
   36500/tcp: Interface web des métriques (36500/tcp)
-  80/tcp: Interface HTTP du Proxy Caddy Intégré
-  443/tcp: Interface HTTPS du Proxy Caddy Intégré
-  443/udp: Interface HTTP/3 QUIC du Proxy Caddy Intégré
+  80/tcp: Interface HTTP du proxy Caddy intégré
+  443/tcp: Interface HTTPS du proxy Caddy intégré
+  443/udp: Interface HTTP/3 QUIC du proxy Caddy intégré

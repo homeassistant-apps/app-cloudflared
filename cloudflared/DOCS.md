@@ -292,105 +292,56 @@ them to wherever you like.
 
 ### Option: `use_builtin_proxy`
 
-If enabled, the connection to Home Assistant and additional hosts will be made
-through the built-in Caddy proxy. This allows a unified access to Home
-Assistant and additional hosts even within your local network.
+With this option, a built-in [Caddy](https://caddyserver.com/) proxy serves
+Home Assistant and your additional hosts on your local network too, so the same
+URLs work at home and away. The tunnel goes through the same proxy.
+
+```yaml
+use_builtin_proxy: true
+```
 
 **Note**: _This option is disabled by default, and it is ignored when
 `tunnel_token` is set._
 
-The proxy handles HTTP and HTTPS services only. Services with another scheme,
-such as `ssh://`, `tcp://`, `rdp://` or `smb://`, go from Cloudflare straight
-to the service, and the proxy doesn't serve them on your local network. It
-serves only `external_hostname` and `additional_hosts`, not `catch_all_service`
-or the hosts of the Nginx Proxy Manager app.
+Only HTTP and HTTPS services are proxied. Services such as `ssh://` or `tcp://`,
+`catch_all_service` and the hosts of the Nginx Proxy Manager app are not served
+on your local network.
 
-Here is how you can leverage the built-in Caddy proxy for local access:
+To use it on your local network:
 
-1. These additional ports need to be exposed through the app's
-   _Configuration_ page > _Network_:
-   - `80/tcp` to redirect HTTP to HTTPS, so expose `443/tcp` too
-   - `443/tcp` for HTTPS access (this will also enable automatic HTTPS
-     certificates)
-   - `443/udp` for HTTP/3 QUIC access
+1. In the app's _Configuration_ tab > _Network_, click _Show disabled ports_
+   and set:
+   - `443/tcp` to `443`, for HTTPS with automatic certificates
+   - `80/tcp` to `80`, to redirect HTTP to HTTPS
+   - `443/udp` to `443`, for HTTP/3
 
-   To expose them, click _Show disabled ports_ and repeat their port numbers in
-   each of them:
-   - `80` for the `80/tcp` port
-   - `443` for the `443/tcp` port
-   - `443` for the `443/udp` port
+   Another app that uses these ports, such as Nginx Proxy Manager, has to free
+   them first.
 
-   Another app that uses port 80 or 443, such as Nginx Proxy Manager, has to
-   free them first.
-
-   **Warning**: _Requests from your local network don't pass through Cloudflare,
-   so Cloudflare Access and security rules don't apply to them. Don't forward
-   these ports on your router, and check that its firewall also blocks incoming
-   IPv6 connections to them: either would publish every hostname to the
-   internet, including the `internalOnly` ones._
-
-   The certificates are validated through your tunnel, so Cloudflare Access or
-   security rules must not block `/.well-known/acme-challenge/`.
-
-1. Set your local DNS server to resolve the `external_hostname` and any
-   `hostname` of `additional_hosts` to the local IP of your Home Assistant
-   instance.
-
-   Example: set `ha.example.com` and `router.example.com` to resolve to
-   `192.168.1.10`.
-
-   If you are using OpenWRT, you can do it from _Network_ > _DHCP and DNS_ >
-   _DNS Records_ > _Hostnames_.
-
-   If you are using AdGuard Home, you can do it from _Filters_ > _DNS rewrites_.
-
-   If you are using some other DNS server, please refer to its documentation.
+1. In your local DNS server, point the `external_hostname` and each `hostname`
+   of `additional_hosts` to the local IP of Home Assistant. In OpenWrt this is
+   _Network_ > _DHCP and DNS_ > _DNS Records_ > _Hostnames_; in AdGuard Home,
+   _Filters_ > _DNS rewrites_.
 
 1. Override the `HTTPS` DNS record of each of these hostnames too. Cloudflare
-   publishes one that carries its own IP addresses and, on many domains, its
+   publishes one with its own IP addresses and, on many domains, its
    [Encrypted Client Hello][ech] key. If your DNS server passes it through,
    browsers can fail on your local network with
    `ERR_ECH_FALLBACK_CERTIFICATE_INVALID`.
 
    With the [OpenWrt integration][ha-openwrt] 2.6.2 or later and OpenWrt 24.10
-   or later, you can set it from Home Assistant, in the DNS tab of the
-   integration's panel or with the `openwrt.set_dns_record` action:
+   or later, you can set both records from Home Assistant, in its DNS tab or with
+   the `openwrt.set_dns_record` action. For the `HTTPS` record, set `alpn` to
+   `h2` and `h3`, and `ipv4hint` to the local IP of Home Assistant.
 
-   ```yaml
-   action: openwrt.set_dns_record
-   data:
-     config_entry_id: YOUR_ROUTER # pick your router in the UI
-     type: HTTPS
-     name: ha.example.com
-     alpn:
-       - h2
-       - h3
-     ipv4hint:
-       - 192.168.1.10
-   ```
+**Warning**: _Requests from your local network don't pass through Cloudflare, so
+Cloudflare Access and security rules don't apply to them. Don't forward these
+ports on your router, and check that its firewall also blocks incoming IPv6
+connections to them: either would publish every hostname to the internet,
+including the `internalOnly` ones._
 
-   The same action with `type: A` and `address: 192.168.1.10` adds the record of
-   the previous step.
-
-1. Confirm that the `external_hostname` and any `hostname` of `additional_hosts`
-   are resolving to the local IP of your Home Assistant.
-
-   Example: run `nslookup ha.example.com` and `nslookup router.example.com` in
-   your terminal and check that the output shows the local IP of your Home
-   Assistant instance, and not Cloudflare's IP addresses.
-
-1. Access your Home Assistant instance via the `external_hostname` or access
-   your additional hosts via their `hostname`s defined in `additional_hosts` in
-   your browser.
-
-   Example: `https://ha.example.com/` or `https://router.example.com/`.
-
-   And confirm everything works as expected.
-
-1. Optionally, you can set `additional_hosts` entries with `internalOnly: true`
-   to only allow access to them from within your local network. When such
-   service is accessed from Cloudflare, it will return a _403 Forbidden_. Don't
-   forget to set the DNS entries for these hosts too.
+The certificates are validated through your tunnel, so Cloudflare Access or
+security rules must not block `/.well-known/acme-challenge/`.
 
 ### Option: `post_quantum`
 
