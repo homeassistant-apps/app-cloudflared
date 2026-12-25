@@ -195,8 +195,10 @@ further information.
 
 You can also add `internalOnly: true` to a hostname to refuse requests for it
 from Cloudflare with a 403 Forbidden. With `use_builtin_proxy` enabled, it stays
-reachable from your local network. Without the proxy, or for a service that
-isn't HTTP or HTTPS, no DNS entry is created for it.
+reachable from your local network, but its name is still public: it gets a DNS
+record and, with automatic HTTPS, a certificate that is listed in public
+certificate transparency logs. Without the proxy, or for a service that isn't
+HTTP or HTTPS, no DNS entry is created for it.
 
 Please find below an example entry for three additional hosts:
 
@@ -299,7 +301,9 @@ Assistant and additional hosts even within your local network.
 
 The proxy handles HTTP and HTTPS services only. Services with another scheme,
 such as `ssh://`, `tcp://`, `rdp://` or `smb://`, go from Cloudflare straight
-to the service, and the proxy doesn't serve them on your local network.
+to the service, and the proxy doesn't serve them on your local network. It
+serves only `external_hostname` and `additional_hosts`, not `catch_all_service`
+or the hosts of the Nginx Proxy Manager app.
 
 Here is how you can leverage the built-in Caddy proxy for local access:
 
@@ -316,9 +320,13 @@ Here is how you can leverage the built-in Caddy proxy for local access:
    - `443` for the `443/tcp` port
    - `443` for the `443/udp` port
 
+   Another app that uses port 80 or 443, such as Nginx Proxy Manager, has to
+   free them first.
+
    **Warning**: _Requests from your local network don't pass through Cloudflare,
    so Cloudflare Access and security rules don't apply to them. Don't forward
-   these ports on your router: that would publish every hostname to the
+   these ports on your router, and check that its firewall also blocks incoming
+   IPv6 connections to them: either would publish every hostname to the
    internet, including the `internalOnly` ones._
 
    The certificates are validated through your tunnel, so Cloudflare Access or
@@ -383,12 +391,6 @@ Here is how you can leverage the built-in Caddy proxy for local access:
    to only allow access to them from within your local network. When such
    service is accessed from Cloudflare, it will return a _403 Forbidden_. Don't
    forget to set the DNS entries for these hosts too.
-
-Congratulations! You are now using the built-in proxy to access your Home
-Assistant instance and additional hosts locally, through a unified URL without
-having to swap between internal and external URLs. Also, you saved a lot of
-time by not having to set up a reverse proxy like Nginx Proxy Manager yourself,
-including handling the HTTPS certificates and HTTP to HTTPS redirection.
 
 ### Option: `post_quantum`
 

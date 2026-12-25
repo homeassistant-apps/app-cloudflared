@@ -6,8 +6,9 @@
 # ==============================================================================
 
 # Services that Caddy proxies, matched case-insensitively. Anything else, like
-# ssh://, hello_world or a unix socket, goes from cloudflared straight to it.
-IS_HTTP='^(https?|h2c)://'
+# ssh://, h2c:// (raw TCP to cloudflared), hello_world or a unix socket, goes
+# from cloudflared straight to it.
+IS_HTTP='^https?://'
 # Hostnames that Cloudflare gets a 403 for, set by setupBuiltinProxy
 blocked_hostnames=()
 

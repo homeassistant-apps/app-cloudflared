@@ -45,11 +45,15 @@ https://caddy.localhost {
 }
 
 {{ define "proxy" }}
+	# Only Cloudflare gets to send its headers, as an app may trust them for a login
+	@lan not remote_ip 127.0.0.1 ::1
+	request_header @lan -Cf-*
+
 	reverse_proxy {{ . }} {
 		header_up X-Forwarded-For {client_ip}
-		# Routes here serve an app at the root of its hostname, so a client's URL
-		# prefix is never right, and an app that understands X-Forwarded-Prefix
-		# uses it as its cookie path. Only the Supervisor's ingress adds it.
+		# Each hostname serves its app at the root, so a URL prefix sent by the client
+		# is never right. changedetection.io, for one, takes it as its cookie path
+		# and keeps using it for later requests
 		header_up -X-Forwarded-Prefix
 		header_up -X-Ingress-Path
 		{{ if hasPrefix "https://" (lower .) }}

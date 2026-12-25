@@ -114,7 +114,8 @@ assert_from_lan() {
 # What a backend gets for a request that arrives with these headers
 headers_seen() {
     command curl --silent --cacert "${CA}" -H "Host: $1" -H "CF-Connecting-IP: 203.0.113.7" \
-        -H "X-Forwarded-Prefix: /prefix" -H "X-Ingress-Path: /ingress" https://caddy.localhost/
+        -H "X-Forwarded-Prefix: /prefix" -H "X-Ingress-Path: /ingress" \
+        -H "Cf-Access-Authenticated-User-Email: someone@example.com" https://caddy.localhost/
 }
 
 caddy_enabled() {
@@ -128,7 +129,7 @@ check_proxy_on() {
     prepare "{${HOSTS},\"use_builtin_proxy\":true}"
 
     caddy respond --listen 127.0.0.1:8123 \
-        --body '{http.request.header.X-Forwarded-For}|{http.request.header.X-Forwarded-Prefix}{http.request.header.X-Ingress-Path}' \
+        --body '{http.request.header.X-Forwarded-For}|{http.request.header.X-Forwarded-Prefix}{http.request.header.X-Ingress-Path}|{http.request.header.Cf-Access-Authenticated-User-Email}' \
         >/tmp/backend.log 2>&1 &
     local backend=$!
     printf '\nhttps://127.0.0.1:5443, https://tls.example.com:5443 {\n\ttls internal\n\trespond "{http.request.host}"\n}\n' \
@@ -141,17 +142,18 @@ check_proxy_on() {
     assert_eq http_status:403 "$(rule_for internal.example.com.)" "internal host rule with a trailing dot"
     assert_from_lan ha.example.com 200
     assert_from_lan internal.example.com 200
-    assert_eq "203.0.113.7|" "$(headers_seen ha.example.com)" "headers to Home Assistant"
-    assert_eq "203.0.113.7|" "$(headers_seen public.example.com)" "headers to an additional host"
+    assert_eq "203.0.113.7||someone@example.com" "$(headers_seen ha.example.com)" "headers to Home Assistant"
+    assert_eq "203.0.113.7||someone@example.com" "$(headers_seen public.example.com)" "headers to an additional host"
     assert_eq tls.example.com "$(headers_seen tls.example.com)" "Host sent to an HTTPS backend"
     # As with Cloudflare's "Remove visitor IP headers" transform
-    assert_eq "127.0.0.1|" "$(command curl -4 --silent --cacert "${CA}" -H 'Host: public.example.com' https://caddy.localhost/)" \
+    assert_eq "127.0.0.1||" "$(command curl -4 --silent --cacert "${CA}" -H 'Host: public.example.com' https://caddy.localhost/)" \
         "address without CF-Connecting-IP"
     local lan
     lan="$(hostname -i | awk '{print $1}')"
-    assert_eq "${lan}|" "$(command curl --silent --cacert "${CA}" --resolve "public.example.com:443:${lan}" \
-        -H 'CF-Connecting-IP: 203.0.113.7' -H 'X-Forwarded-For: 203.0.113.8' https://public.example.com/)" \
-        "a LAN client cannot choose its address"
+    assert_eq "${lan}||" "$(command curl --silent --cacert "${CA}" --resolve "public.example.com:443:${lan}" \
+        -H 'CF-Connecting-IP: 203.0.113.7' -H 'X-Forwarded-For: 203.0.113.8' \
+        -H 'Cf-Access-Authenticated-User-Email: admin@example.com' https://public.example.com/)" \
+        "a LAN client cannot choose its address or pose as Cloudflare"
 
     assert_eq yes "$(caddy_enabled)" "Caddy service enabled"
     bash "${ROOT_DIR}/rootfs/etc/s6-overlay/s6-rc.d/caddy/check_readiness.sh" || fail "Caddy readiness check"
@@ -180,9 +182,10 @@ check_other_services() {
         {"hostname":"hello.example.com","service":"hello_world"},
         {"hostname":"bastion.example.com","service":"bastion"},
         {"hostname":"socks.example.com","service":"socks-proxy"},
+        {"hostname":"h2c.example.com","service":"h2c://127.0.0.1:5000"},
         {"hostname":"upper.example.com","service":"HTTPS://127.0.0.1:5443"}]}'
     local caddy=https://caddy.localhost
-    assert_eq "ha.example.com=${caddy} hello.example.com=hello_world bastion.example.com=bastion socks.example.com=socks-proxy upper.example.com=${caddy}" \
+    assert_eq "ha.example.com=${caddy} hello.example.com=hello_world bastion.example.com=bastion socks.example.com=socks-proxy h2c.example.com=h2c://127.0.0.1:5000 upper.example.com=${caddy}" \
         "$(routes)" "tunnel routes"
     assert_eq 1 "$(grep -c tls_insecure_skip_verify /etc/caddy/Caddyfile)" "an uppercase HTTPS backend"
 }
@@ -206,6 +209,8 @@ check_caddy_start() {
     local services="${ROOT_DIR}/rootfs/etc/s6-overlay/s6-rc.d"
     [[ -e "${services}/caddy/dependencies.d/caddy-wait" && ! -e "${services}/caddy/dependencies.d/prepare" ]] ||
         fail "Caddy must wait for caddy-wait, not for all of prepare"
+    # Without this image setting, the Caddy service is never added
+    assert_eq /etc/s6-overlay/s6-rc.d/caddy/condition_caddy.sh "${S6_STAGE2_HOOK:-}" "stage-2 hook"
 
     prepare "{${HOSTS},\"use_builtin_proxy\":true}"
     [[ ! -f /tmp/caddy-before-dns ]] || fail "online, Caddy was allowed before the DNS entries existed"

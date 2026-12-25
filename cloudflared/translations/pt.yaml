@@ -56,3 +56,6 @@ configuration:
       referência a ele com `!secret cloudflared_tunnel_token`.
 network:
   36500/tcp: Interface web para as métricas (36500/tcp)
+  80/tcp: Interface HTTP do proxy Caddy incorporado
+  443/tcp: Interface HTTPS do proxy Caddy incorporado
+  443/udp: Interface HTTP/3 QUIC do proxy Caddy incorporado

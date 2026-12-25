@@ -376,7 +376,7 @@ waitForDns() {
             next_warning=$((SECONDS + 60))
         fi
         waited=true
-        # The local proxy does not need the internet. shortcut: a host with no stored
+        # The local proxy does not need the internet. A host with no stored
         # certificate gets one at Caddy's next retry after DNS returns, not at once
         touch /dev/shm/start-caddy
         sleep 5
