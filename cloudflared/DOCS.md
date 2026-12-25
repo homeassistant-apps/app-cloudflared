@@ -92,6 +92,7 @@ options are ignored.
 - [`tunnel_name`](#option-tunnel_name)
 - [`catch_all_service`](#option-catch_all_service)
 - [`nginx_proxy_manager`](#option-nginx_proxy_manager)
+- [`use_builtin_proxy`](#option-use_builtin_proxy)
 - [`tunnel_token`](#option-tunnel_token)
 - [`post_quantum`](#option-post_quantum)
 - [`run_parameters`](#option-run_parameters)
@@ -192,6 +193,11 @@ chunked transfer encoding. This is useful if you are running a WSGI server,
 like Proxmox for example. Visit [Cloudflare Docs][disablechunkedencoding] for
 further information.
 
+You can also add `internalOnly: true` to a hostname to refuse requests for it
+from Cloudflare with a 403 Forbidden. With `use_builtin_proxy` enabled, it stays
+reachable from your local network. Without the proxy, or for a service that
+isn't HTTP or HTTPS, no DNS entry is created for it.
+
 Please find below an example entry for three additional hosts:
 
 ```yaml
@@ -281,6 +287,103 @@ in Cloudflare by adding a CNAME record with `*` as name.
 
 Finally, you have to set-up your proxy hosts in Nginx Proxy Manager and forward
 them to wherever you like.
+
+### Option: `use_builtin_proxy`
+
+If enabled, the connection to Home Assistant and additional hosts will be made
+through the built-in Caddy proxy. This allows a unified access to Home
+Assistant and additional hosts even within your local network.
+
+**Note**: _This option is disabled by default, and it is ignored when
+`tunnel_token` is set._
+
+The proxy handles HTTP and HTTPS services only. Services with another scheme,
+such as `ssh://`, `tcp://`, `rdp://` or `smb://`, go from Cloudflare straight
+to the service, and the proxy doesn't serve them on your local network.
+
+Here is how you can leverage the built-in Caddy proxy for local access:
+
+1. These additional ports need to be exposed through the app's
+   _Configuration_ page > _Network_:
+   - `80/tcp` for HTTP access
+   - `443/tcp` for HTTPS access (this will also enable automatic HTTPS
+     certificates and HTTP to HTTPS redirection)
+   - `443/udp` for HTTP/3 QUIC access
+
+   To expose them, click _Show disabled ports_ and repeat their port numbers in
+   each of them:
+   - `80` for the `80/tcp` port
+   - `443` for the `443/tcp` port
+   - `443` for the `443/udp` port
+
+   The certificates are validated through your tunnel, so Cloudflare Access or
+   security rules must not block `/.well-known/acme-challenge/`.
+
+1. Set your local DNS server to resolve the `external_hostname` and any
+   `hostname` of `additional_hosts` to the local IP of your Home Assistant
+   instance.
+
+   Example: set `ha.example.com` and `router.example.com` to resolve to
+   `192.168.1.10`.
+
+   If you are using OpenWRT, you can do it from _Network_ > _DHCP and DNS_ >
+   _DNS Records_ > _Hostnames_.
+
+   If you are using AdGuard Home, you can do it from _Filters_ > _DNS rewrites_.
+
+   If you are using some other DNS server, please refer to its documentation.
+
+1. Override the `HTTPS` DNS record of each of these hostnames too. Cloudflare
+   publishes one that carries its own IP addresses and, on many domains, its
+   [Encrypted Client Hello][ech] key. If your DNS server passes it through,
+   browsers can fail on your local network with
+   `ERR_ECH_FALLBACK_CERTIFICATE_INVALID`.
+
+   With the [OpenWrt integration][ha-openwrt] 2.6.2 or later and OpenWrt 24.10
+   or later, you can set it from Home Assistant, in the DNS tab of the
+   integration's panel or with the `openwrt.set_dns_record` action:
+
+   ```yaml
+   action: openwrt.set_dns_record
+   data:
+     config_entry_id: YOUR_ROUTER # pick your router in the UI
+     type: HTTPS
+     name: ha.example.com
+     alpn:
+       - h2
+       - h3
+     ipv4hint:
+       - 192.168.1.10
+   ```
+
+   The same action with `type: A` and `address: 192.168.1.10` adds the record of
+   the previous step.
+
+1. Confirm that the `external_hostname` and any `hostname` of `additional_hosts`
+   are resolving to the local IP of your Home Assistant.
+
+   Example: run `nslookup ha.example.com` and `nslookup router.example.com` in
+   your terminal and check that the output shows the local IP of your Home
+   Assistant instance, and not Cloudflare's IP addresses.
+
+1. Access your Home Assistant instance via the `external_hostname` or access
+   your additional hosts via their `hostname`s defined in `additional_hosts` in
+   your browser.
+
+   Example: `https://ha.example.com/` or `https://router.example.com/`.
+
+   And confirm everything works as expected.
+
+1. Optionally, you can set `additional_hosts` entries with `internalOnly: true`
+   to only allow access to them from within your local network. When such
+   service is accessed from Cloudflare, it will return a _403 Forbidden_. Don't
+   forget to set the DNS entries for these hosts too.
+
+Congratulations! You are now using the built-in proxy to access your Home
+Assistant instance and additional hosts locally, through a unified URL without
+having to swap between internal and external URLs. Also, you saved a lot of
+time by not having to set up a reverse proxy like Nginx Proxy Manager yourself,
+including handling the HTTPS certificates and HTTP to HTTPS redirection.
 
 ### Option: `post_quantum`
 
@@ -431,6 +534,10 @@ starts, Home Assistant gives up and the app stays stopped until you start it
 again. Restarts because of the health check do not reach this limit, because
 the timeouts above keep them several minutes apart.
 
+With [`use_builtin_proxy`](#option-use_builtin_proxy), the watchdog also
+interrupts local access: during an internet outage, the local proxy is down
+while each of its restarts lasts.
+
 ## App Wiki
 
 For more advanced [How-Tos][how-tos] and a [Troubleshooting Section][troubleshooting],
@@ -460,5 +567,7 @@ This app is licensed under the [MIT License][license].
 [tobias]: https://github.com/homeassistant-apps
 [troubleshooting]: https://github.com/homeassistant-apps/app-cloudflared/wiki/Troubleshooting
 [disablechunkedencoding]: https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/configuration/configuration-file/ingress#disablechunkedencoding
+[ech]: https://developers.cloudflare.com/ssl/edge-certificates/ech/
+[ha-openwrt]: https://github.com/FaserF/ha-openwrt
 [create-remote-managed-tunnel]: https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/install-and-setup/tunnel-guide/#1-create-a-tunnel
 [license]: https://github.com/homeassistant-apps/app-cloudflared/blob/main/LICENSE.md

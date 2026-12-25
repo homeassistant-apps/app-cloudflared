@@ -1,0 +1,4 @@
+# Holds Caddy back until prepare allows it: when prepare finishes, or earlier if
+# it has to wait for DNS, so that the local proxy works without internet.
+# Fails if prepare ends without allowing it, so that the app still exits.
+/bin/sh -c "until [ -f /dev/shm/start-caddy ] || [ -f /dev/shm/prepare-exited ]; do sleep 1; done; [ -f /dev/shm/start-caddy ]"

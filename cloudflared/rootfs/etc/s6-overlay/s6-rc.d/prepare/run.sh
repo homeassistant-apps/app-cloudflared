@@ -9,6 +9,8 @@
 
 # shellcheck source=cloudflared/rootfs/usr/lib/cloudflared-config.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../../../usr/lib/cloudflared-config.sh"
+# shellcheck source=cloudflared/rootfs/usr/lib/caddy-proxy.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../../../usr/lib/caddy-proxy.sh"
 
 # jq function shared by the readers of Home Assistant's .storage/http file. It
 # returns the HTTP settings map, or null if there is none: version 1 keeps the
@@ -374,6 +376,9 @@ waitForDns() {
             next_warning=$((SECONDS + 60))
         fi
         waited=true
+        # The local proxy does not need the internet. shortcut: a host with no stored
+        # certificate gets one at Caddy's next retry after DNS returns, not at once
+        touch /dev/shm/start-caddy
         sleep 5
     done
 
@@ -598,7 +603,8 @@ createConfig() {
         fallback_service="http_status:404"
     fi
 
-    if ! config=$(buildCloudflaredConfig "${fallback_service}"); then
+    if ! config=$(buildCloudflaredConfig "${fallback_service}") ||
+        ! config=$(applyProxyToIngress "${config}"); then
         bashio::exit.nok "Failed to build Cloudflare config."
     fi
 
@@ -735,6 +741,7 @@ main() {
     fi
 
     validateConfigAndSetVars
+    setupBuiltinProxy
 
     waitForDns
 
@@ -756,8 +763,12 @@ main() {
     createDNS
 
     bashio::log.info "Finished setting up the Cloudflare Tunnel"
+    # Only now, so that Caddy asks for certificates once the DNS entries exist
+    touch /dev/shm/start-caddy
 }
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    # Ends the caddy-wait service if prepare stops before allowing Caddy to start
+    trap 'touch /dev/shm/prepare-exited' EXIT
     main "$@"
 fi
