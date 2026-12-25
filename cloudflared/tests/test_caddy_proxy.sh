@@ -25,6 +25,7 @@ BACKEND=http://127.0.0.1:8123
 HOSTS='"external_hostname":"ha.example.com","additional_hosts":[
     {"hostname":"public.example.com","service":"'"${BACKEND}"'"},
     {"hostname":"internal.example.com","service":"'"${BACKEND}"'","internalOnly":true},
+    {"hostname":"tls.example.com","service":"https://127.0.0.1:5443"},
     {"hostname":"ssh.example.com","service":"ssh://nas:22"},
     {"hostname":"ws.example.com","service":"ws://nas:80"},
     {"hostname":"vault.example.com","service":"ssh://nas:22","internalOnly":true}]'
@@ -34,7 +35,7 @@ curl() {
     for arg in "$@"; do
         case "${arg}" in
             */addons/self/info*)
-                printf '{"result":"ok","data":{"options":%s,"network":{"443/tcp":8443}}}\n200' "${TEST_OPTIONS}"
+                printf '{"result":"ok","data":{"options":%s,"network":{"443/tcp":%s}}}\n200' "${TEST_OPTIONS}" "${HTTPS_PORT:-8443}"
                 return
                 ;;
             */addons/self/options/config*)
@@ -129,6 +130,8 @@ check_proxy_on() {
     caddy respond --listen 127.0.0.1:8123 \
         --body '{http.request.header.X-Forwarded-For}|{http.request.header.X-Forwarded-Prefix}{http.request.header.X-Ingress-Path}' \
         >/tmp/backend.log 2>&1 &
+    printf '\nhttps://127.0.0.1:5443, https://tls.example.com:5443 {\n\ttls internal\n\trespond "{http.request.host}"\n}\n' \
+        >>/etc/caddy/Caddyfile
     XDG_DATA_HOME=/data caddy start --config /etc/caddy/Caddyfile >/tmp/caddy.log 2>&1
 
     assert_from_tunnel ha.example.com 200
@@ -139,6 +142,7 @@ check_proxy_on() {
     assert_from_lan internal.example.com 200
     assert_eq "203.0.113.7|" "$(headers_seen ha.example.com)" "headers to Home Assistant"
     assert_eq "203.0.113.7|" "$(headers_seen public.example.com)" "headers to an additional host"
+    assert_eq tls.example.com "$(headers_seen tls.example.com)" "Host sent to an HTTPS backend"
 
     assert_eq yes "$(caddy_enabled)" "Caddy service enabled"
     bash "${ROOT_DIR}/rootfs/etc/s6-overlay/s6-rc.d/caddy/check_readiness.sh" || fail "Caddy readiness check"
@@ -146,11 +150,18 @@ check_proxy_on() {
     assert_eq 1 "$(grep -cx '127.0.0.1 caddy.localhost' /etc/hosts)" "hosts entry"
     assert_eq "http_status:404" "$(jq -r '.ingress[-1].service' /tmp/config.json)" "catch-all route"
     local caddy=https://caddy.localhost
-    assert_eq "ha.example.com=${caddy} public.example.com=${caddy} internal.example.com=${caddy} ssh.example.com=ssh://nas:22 ws.example.com=ws://nas:80 internal.example.com.=http_status:403 vault.example.com.=http_status:403 vault.example.com=http_status:403" \
+    assert_eq "ha.example.com=${caddy} public.example.com=${caddy} internal.example.com=${caddy} tls.example.com=${caddy} ssh.example.com=ssh://nas:22 ws.example.com=ws://nas:80 internal.example.com.=http_status:403 vault.example.com.=http_status:403 vault.example.com=http_status:403" \
         "$(routes)" "tunnel routes"
     assert_eq '[{"caPool":"/data/caddy/pki/authorities/local/root.crt","http2Origin":true}]' \
         "$(jq -c '[.ingress[] | select(.service == "https://caddy.localhost") | .originRequest] | unique' /tmp/config.json)" "Caddy routes"
-    assert_eq "ha.example.com public.example.com internal.example.com ssh.example.com ws.example.com" "$(xargs </tmp/dns)" "DNS entries"
+    assert_eq "ha.example.com public.example.com internal.example.com tls.example.com ssh.example.com ws.example.com" "$(xargs </tmp/dns)" "DNS entries"
+}
+
+check_automatic_https() {
+    # prepare validates the Caddyfile, so this also covers that branch of the template
+    HTTPS_PORT=443 prepare "{${HOSTS},\"use_builtin_proxy\":true}"
+    ! grep -q local_certs /etc/caddy/Caddyfile || fail "with 443 exposed, certificates are still local"
+    grep -q disable_tlsalpn_challenge /etc/caddy/Caddyfile || fail "TLS-ALPN challenge left on"
 }
 
 # The gate that the caddy-wait service runs, with a time limit
@@ -186,9 +197,9 @@ check_caddy_start() {
 check_proxy_off() {
     prepare "{${HOSTS},\"catch_all_service\":\"http://catch-all\"}"
 
-    assert_eq "ha.example.com=http://homeassistant:8123 public.example.com=${BACKEND} ssh.example.com=ssh://nas:22 ws.example.com=ws://nas:80 internal.example.com.=http_status:403 internal.example.com=http_status:403 vault.example.com.=http_status:403 vault.example.com=http_status:403" \
+    assert_eq "ha.example.com=http://homeassistant:8123 public.example.com=${BACKEND} tls.example.com=https://127.0.0.1:5443 ssh.example.com=ssh://nas:22 ws.example.com=ws://nas:80 internal.example.com.=http_status:403 internal.example.com=http_status:403 vault.example.com.=http_status:403 vault.example.com=http_status:403" \
         "$(routes)" "tunnel routes"
-    assert_eq "ha.example.com public.example.com ssh.example.com ws.example.com" "$(xargs </tmp/dns)" "DNS entries"
+    assert_eq "ha.example.com public.example.com tls.example.com ssh.example.com ws.example.com" "$(xargs </tmp/dns)" "DNS entries"
     # A DNS record left from when the proxy was on must not reach the catch-all
     assert_eq http_status:403 "$(rule_for internal.example.com)" "internal host rule"
     assert_eq http_status:403 "$(rule_for internal.example.com.)" "internal host rule with a trailing dot"
@@ -208,5 +219,6 @@ cp "${ROOT_DIR}/rootfs/etc/caddy/Caddyfile.gtpl" /etc/caddy/Caddyfile.gtpl
 
 run_test "with the proxy, internal hosts are blocked from Cloudflare only" check_proxy_on
 run_test "without the proxy, internal hosts are not exposed" check_proxy_off
+run_test "with port 443 exposed, certificates come from the HTTP challenge" check_automatic_https
 run_test "Caddy starts with prepare, or during the wait for DNS" check_caddy_start
 finish_tests

@@ -8,6 +8,12 @@
 	{{ if not .auto_https }}
 	# Disable automatic generation of Let's Encrypt certificates
 	local_certs
+	{{ else }}
+	# Cloudflare terminates TLS in front of the tunnel, so the TLS-ALPN challenge
+	# can never reach Caddy and only the HTTP one can pass
+	cert_issuer acme {
+		disable_tlsalpn_challenge
+	}
 	{{ end }}
 	log {
 		# More friendly logging format than the default json
@@ -38,6 +44,8 @@ https://caddy.localhost {
 		header_up -X-Forwarded-Prefix
 		header_up -X-Ingress-Path
 		{{ if hasPrefix "https://" .ha_service_url }}
+		# Caddy would send the backend's own name, unlike cloudflared without the proxy
+		header_up Host {hostport}
 		transport http {
 			tls_insecure_skip_verify
 		}
@@ -48,6 +56,7 @@ https://caddy.localhost {
 		header_up -X-Forwarded-Prefix
 		header_up -X-Ingress-Path
 		{{ if hasPrefix "https://" .ha_service_url }}
+		header_up Host {hostport}
 		transport http {
 			tls_insecure_skip_verify
 		}
@@ -70,6 +79,7 @@ https://caddy.localhost {
 		header_up -X-Forwarded-Prefix
 		header_up -X-Ingress-Path
 		{{ if hasPrefix "https://" $e.service }}
+		header_up Host {hostport}
 		transport http {
 			tls_insecure_skip_verify
 		}
@@ -80,6 +90,7 @@ https://caddy.localhost {
 		header_up -X-Forwarded-Prefix
 		header_up -X-Ingress-Path
 		{{ if hasPrefix "https://" $e.service }}
+		header_up Host {hostport}
 		transport http {
 			tls_insecure_skip_verify
 		}
