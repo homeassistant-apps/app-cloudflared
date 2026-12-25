@@ -2,5 +2,6 @@
 # shellcheck shell=bash
 
 bashio::log.info "Starting Caddy..."
-exec s6-notifyoncheck -c /etc/s6-overlay/s6-rc.d/caddy/check_readiness.sh \
+# -n 0: keep checking until timeout-up, not just for the default 7 tries
+exec s6-notifyoncheck -d -n 0 -c /etc/s6-overlay/s6-rc.d/caddy/check_readiness.sh \
     env XDG_DATA_HOME=/data caddy run --config /etc/caddy/Caddyfile

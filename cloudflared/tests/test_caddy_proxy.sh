@@ -130,6 +130,7 @@ check_proxy_on() {
     caddy respond --listen 127.0.0.1:8123 \
         --body '{http.request.header.X-Forwarded-For}|{http.request.header.X-Forwarded-Prefix}{http.request.header.X-Ingress-Path}' \
         >/tmp/backend.log 2>&1 &
+    local backend=$!
     printf '\nhttps://127.0.0.1:5443, https://tls.example.com:5443 {\n\ttls internal\n\trespond "{http.request.host}"\n}\n' \
         >>/etc/caddy/Caddyfile
     XDG_DATA_HOME=/data caddy start --config /etc/caddy/Caddyfile >/tmp/caddy.log 2>&1
@@ -143,6 +144,14 @@ check_proxy_on() {
     assert_eq "203.0.113.7|" "$(headers_seen ha.example.com)" "headers to Home Assistant"
     assert_eq "203.0.113.7|" "$(headers_seen public.example.com)" "headers to an additional host"
     assert_eq tls.example.com "$(headers_seen tls.example.com)" "Host sent to an HTTPS backend"
+    # As with Cloudflare's "Remove visitor IP headers" transform
+    assert_eq "127.0.0.1|" "$(command curl -4 --silent --cacert "${CA}" -H 'Host: public.example.com' https://caddy.localhost/)" \
+        "address without CF-Connecting-IP"
+    local lan
+    lan="$(hostname -i | awk '{print $1}')"
+    assert_eq "${lan}|" "$(command curl --silent --cacert "${CA}" --resolve "public.example.com:443:${lan}" \
+        -H 'CF-Connecting-IP: 203.0.113.7' -H 'X-Forwarded-For: 203.0.113.8' https://public.example.com/)" \
+        "a LAN client cannot choose its address"
 
     assert_eq yes "$(caddy_enabled)" "Caddy service enabled"
     bash "${ROOT_DIR}/rootfs/etc/s6-overlay/s6-rc.d/caddy/check_readiness.sh" || fail "Caddy readiness check"
@@ -155,6 +164,27 @@ check_proxy_on() {
     assert_eq '[{"caPool":"/data/caddy/pki/authorities/local/root.crt","http2Origin":true}]' \
         "$(jq -c '[.ingress[] | select(.service == "https://caddy.localhost") | .originRequest] | unique' /tmp/config.json)" "Caddy routes"
     assert_eq "ha.example.com public.example.com internal.example.com tls.example.com ssh.example.com ws.example.com" "$(xargs </tmp/dns)" "DNS entries"
+
+    # A backend that is down is logged, without what the request carried
+    kill "${backend}"
+    command sleep 1
+    command curl --silent --output /dev/null --cacert "${CA}" -H 'Host: public.example.com' \
+        -H 'X-Api-Key: do-not-log' 'https://caddy.localhost/?authSig=do-not-log'
+    command sleep 1
+    grep -q 'dial tcp 127.0.0.1:8123' /tmp/caddy.log || fail "the unreachable backend was not logged"
+    ! grep -q do-not-log /tmp/caddy.log || fail "a header or the URI reached the log"
+}
+
+check_other_services() {
+    prepare '{"external_hostname":"ha.example.com","use_builtin_proxy":true,"additional_hosts":[
+        {"hostname":"hello.example.com","service":"hello_world"},
+        {"hostname":"bastion.example.com","service":"bastion"},
+        {"hostname":"socks.example.com","service":"socks-proxy"},
+        {"hostname":"upper.example.com","service":"HTTPS://127.0.0.1:5443"}]}'
+    local caddy=https://caddy.localhost
+    assert_eq "ha.example.com=${caddy} hello.example.com=hello_world bastion.example.com=bastion socks.example.com=socks-proxy upper.example.com=${caddy}" \
+        "$(routes)" "tunnel routes"
+    assert_eq 1 "$(grep -c tls_insecure_skip_verify /etc/caddy/Caddyfile)" "an uppercase HTTPS backend"
 }
 
 check_automatic_https() {
@@ -206,6 +236,10 @@ check_proxy_off() {
     assert_eq http://catch-all "$(rule_for other.example.com)" "catch-all rule"
     assert_eq no "$(caddy_enabled)" "Caddy service enabled"
 
+    TEST_OPTIONS='{"tunnel_token":"t","use_builtin_proxy":true}'
+    rm -rf -- "${CACHE_DIR:?}"/*
+    assert_eq no "$(caddy_enabled)" "Caddy service enabled with a tunnel token"
+
     prepare '{"external_hostname":"ha.example.com","additional_hosts":[
         {"hostname":"internal.example.com","service":"http://nas","internalOnly":true}]}'
     assert_eq "ha.example.com" "$(xargs </tmp/dns)" "DNS entries with only internal hosts"
@@ -219,6 +253,7 @@ cp "${ROOT_DIR}/rootfs/etc/caddy/Caddyfile.gtpl" /etc/caddy/Caddyfile.gtpl
 
 run_test "with the proxy, internal hosts are blocked from Cloudflare only" check_proxy_on
 run_test "without the proxy, internal hosts are not exposed" check_proxy_off
+run_test "services that are not HTTP stay out of Caddy" check_other_services
 run_test "with port 443 exposed, certificates come from the HTTP challenge" check_automatic_https
 run_test "Caddy starts with prepare, or during the wait for DNS" check_caddy_start
 finish_tests

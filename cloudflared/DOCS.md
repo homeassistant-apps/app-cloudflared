@@ -305,9 +305,9 @@ Here is how you can leverage the built-in Caddy proxy for local access:
 
 1. These additional ports need to be exposed through the app's
    _Configuration_ page > _Network_:
-   - `80/tcp` for HTTP access
+   - `80/tcp` to redirect HTTP to HTTPS, so expose `443/tcp` too
    - `443/tcp` for HTTPS access (this will also enable automatic HTTPS
-     certificates and HTTP to HTTPS redirection)
+     certificates)
    - `443/udp` for HTTP/3 QUIC access
 
    To expose them, click _Show disabled ports_ and repeat their port numbers in
@@ -315,6 +315,11 @@ Here is how you can leverage the built-in Caddy proxy for local access:
    - `80` for the `80/tcp` port
    - `443` for the `443/tcp` port
    - `443` for the `443/udp` port
+
+   **Warning**: _Requests from your local network don't pass through Cloudflare,
+   so Cloudflare Access and security rules don't apply to them. Don't forward
+   these ports on your router: that would publish every hostname to the
+   internet, including the `internalOnly` ones._
 
    The certificates are validated through your tunnel, so Cloudflare Access or
    security rules must not block `/.well-known/acme-challenge/`.
@@ -534,9 +539,11 @@ starts, Home Assistant gives up and the app stays stopped until you start it
 again. Restarts because of the health check do not reach this limit, because
 the timeouts above keep them several minutes apart.
 
-With [`use_builtin_proxy`](#option-use_builtin_proxy), the watchdog also
-interrupts local access: during an internet outage, the local proxy is down
-while each of its restarts lasts.
+With [`use_builtin_proxy`](#option-use_builtin_proxy), local access depends on
+the app staying up. While DNS lookups fail, the proxy keeps serving your local
+network, but each restart by the watchdog interrupts it. If DNS still answers,
+for example from a cache, while Cloudflare can't be reached, the app fails to
+start, local access included.
 
 ## App Wiki
 

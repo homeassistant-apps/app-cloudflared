@@ -5,9 +5,9 @@
 # shellcheck disable=SC2154
 # ==============================================================================
 
-# Services that Caddy can't proxy: any scheme but http, https and h2c, unix
-# sockets and fixed status codes. Matched case-insensitively.
-NOT_HTTP='^(?!(https?|h2c)://)[a-z][a-z0-9+.-]*://|^(unix|unix[+]tls|http_status):'
+# Services that Caddy proxies, matched case-insensitively. Anything else, like
+# ssh://, hello_world or a unix socket, goes from cloudflared straight to it.
+IS_HTTP='^(https?|h2c)://'
 # Hostnames that Cloudflare gets a 403 for, set by setupBuiltinProxy
 blocked_hostnames=()
 
@@ -32,9 +32,9 @@ configureCaddy() {
         --argjson auto_https "${auto_https}" \
         --arg ha_external_hostname "${external_hostname}" \
         --arg ha_service_url "${ha_url}" \
-        --arg not_http "${NOT_HTTP}" \
+        --arg is_http "${IS_HTTP}" \
         '{$auto_https, $ha_external_hostname, $ha_service_url,
-          additional_hosts: ($ARGS.positional | map(select(.service | test($not_http; "i") | not)))}' \
+          additional_hosts: ($ARGS.positional | map(select(.service | test($is_http; "i"))))}' \
         --jsonargs "${additional_hosts[@]}" |
         tempio -template /etc/caddy/Caddyfile.gtpl -out /etc/caddy/Caddyfile
 
@@ -71,7 +71,7 @@ setupBuiltinProxy() {
         # is merged, released and in this app's cloudflared
         blocked_hostnames+=("${hostname}.")
         if [[ "${use_builtin_proxy}" == "true" ]] &&
-            jq -e --arg not_http "${NOT_HTTP}" '.service | test($not_http; "i") | not' <<<"${host}" >/dev/null; then
+            jq -e --arg is_http "${IS_HTTP}" '.service | test($is_http; "i")' <<<"${host}" >/dev/null; then
             routed_hosts+=("${host}")
         else
             blocked_hostnames+=("${hostname}")
@@ -95,10 +95,10 @@ applyProxyToIngress() {
     jq \
         --argjson proxy "${use_builtin_proxy:-false}" \
         --arg ca "/data/caddy/pki/authorities/local/root.crt" \
-        --arg not_http "${NOT_HTTP}" \
+        --arg is_http "${IS_HTTP}" \
         '.ingress |= map(
             del(.internalOnly)
-            | if $proxy and .hostname and (.service | test($not_http; "i") | not) then
+            | if $proxy and .hostname and (.service | test($is_http; "i")) then
                 .service = "https://caddy.localhost"
                 # Caddy has a certificate cloudflared can verify, which allows HTTP/2
                 | .originRequest |= (del(.noTLSVerify) + {caPool: $ca, http2Origin: true})
