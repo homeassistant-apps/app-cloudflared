@@ -38,6 +38,13 @@ configuration:
     name: Enable Catch-All Nginx-Proxy-Manager
     description: >-
       Sets the catch-all service to the "Nginx-Proxy-Manager Community App".
+  use_builtin_proxy:
+    name: Use built-in Caddy proxy
+    description: >-
+      The connection to Home Assistant and additional hosts will be made
+      through the built-in Caddy proxy. This allows unified access to Home
+      Assistant and additional hosts even within your local network. Read the
+      documentation for more details.
   tunnel_token:
     name: Cloudflare Tunnel Token
     description: >-
@@ -50,3 +57,6 @@ configuration:
       `!secret cloudflared_tunnel_token`.
 network:
   36500/tcp: Metrics Web Interface (36500/tcp)
+  80/tcp: Built-in Caddy Proxy HTTP Interface
+  443/tcp: Built-in Caddy Proxy HTTPS Interface
+  443/udp: Built-in Caddy Proxy HTTP/3 QUIC Interface

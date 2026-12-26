@@ -92,6 +92,7 @@ options are ignored.
 - [`tunnel_name`](#option-tunnel_name)
 - [`catch_all_service`](#option-catch_all_service)
 - [`nginx_proxy_manager`](#option-nginx_proxy_manager)
+- [`use_builtin_proxy`](#option-use_builtin_proxy)
 - [`tunnel_token`](#option-tunnel_token)
 - [`post_quantum`](#option-post_quantum)
 - [`run_parameters`](#option-run_parameters)
@@ -255,6 +256,13 @@ chunked transfer encoding. This is useful if you are running a WSGI server,
 like Proxmox for example. Visit [Cloudflare Docs][disablechunkedencoding] for
 further information.
 
+You can also add `internalOnly: true` to a hostname to refuse requests for it
+from Cloudflare with a 403 Forbidden. With `use_builtin_proxy` enabled, it stays
+reachable from your local network, but its name is still public: it gets a DNS
+record and, with automatic HTTPS, a certificate that is listed in public
+certificate transparency logs. Without the proxy, or for a service that isn't
+HTTP or HTTPS, no DNS entry is created for it.
+
 Please find below an example entry for three additional hosts:
 
 ```yaml
@@ -344,6 +352,59 @@ in Cloudflare by adding a CNAME record with `*` as name.
 
 Finally, you have to set-up your proxy hosts in Nginx Proxy Manager and forward
 them to wherever you like.
+
+### Option: `use_builtin_proxy`
+
+With this option, a built-in [Caddy](https://caddyserver.com/) proxy serves
+Home Assistant and your additional hosts on your local network too, so the same
+URLs work at home and away. The tunnel goes through the same proxy.
+
+```yaml
+use_builtin_proxy: true
+```
+
+**Note**: _This option is disabled by default, and it is ignored when a
+[tunnel token](#option-tunnel_token) is set._
+
+Only HTTP and HTTPS services are proxied. Services such as `ssh://` or `tcp://`,
+`catch_all_service` and the hosts of the Nginx Proxy Manager app are not served
+on your local network.
+
+To use it on your local network:
+
+1. In the app's _Configuration_ tab > _Network_, click _Show disabled ports_
+   and set:
+   - `443/tcp` to `443`, for HTTPS with automatic certificates
+   - `80/tcp` to `80`, to redirect HTTP to HTTPS
+   - `443/udp` to `443`, for HTTP/3
+
+   Another app that uses these ports, such as Nginx Proxy Manager, has to free
+   them first.
+
+1. In your local DNS server, point the `external_hostname` and each `hostname`
+   of `additional_hosts` to the local IP of Home Assistant. In OpenWrt this is
+   _Network_ > _DHCP and DNS_ > _DNS Records_ > _Hostnames_; in AdGuard Home,
+   _Filters_ > _DNS rewrites_.
+
+1. Override the `HTTPS` DNS record of each of these hostnames too. Cloudflare
+   publishes one with its own IP addresses and, on many domains, its
+   [Encrypted Client Hello][ech] key. If your DNS server passes it through,
+   browsers can fail on your local network with
+   `ERR_ECH_FALLBACK_CERTIFICATE_INVALID`.
+
+   With the [OpenWrt integration][ha-openwrt] 2.6.2 or later and OpenWrt 24.10
+   or later, you can set both records from Home Assistant, in its DNS tab or with
+   the `openwrt.set_dns_record` action. For the `HTTPS` record, set `alpn` to
+   `h2` and `h3`, and `ipv4hint` to the local IP of Home Assistant.
+
+**Warning**: _Requests from your local network don't pass through Cloudflare, so
+Cloudflare Access and security rules don't apply to them. Don't forward these
+ports on your router, and check that its firewall also blocks incoming IPv6
+connections to them: either would publish every hostname to the internet,
+including the `internalOnly` ones._
+
+The certificates are validated through your tunnel, so Cloudflare Access or
+security rules must not block `/.well-known/acme-challenge/`.
 
 ### Option: `post_quantum`
 
@@ -494,6 +555,12 @@ starts, Home Assistant gives up and the app stays stopped until you start it
 again. Restarts because of the health check do not reach this limit, because
 the timeouts above keep them several minutes apart.
 
+With [`use_builtin_proxy`](#option-use_builtin_proxy), local access depends on
+the app staying up. While DNS lookups fail, the proxy keeps serving your local
+network, but each restart by the watchdog interrupts it. If DNS still answers,
+for example from a cache, while Cloudflare can't be reached, the app fails to
+start, local access included.
+
 ## App Wiki
 
 For more advanced [How-Tos][how-tos] and a [Troubleshooting Section][troubleshooting],
@@ -523,5 +590,7 @@ This app is licensed under the [MIT License][license].
 [tobias]: https://github.com/homeassistant-apps
 [troubleshooting]: https://github.com/homeassistant-apps/app-cloudflared/wiki/Troubleshooting
 [disablechunkedencoding]: https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/configuration/configuration-file/ingress#disablechunkedencoding
+[ech]: https://developers.cloudflare.com/ssl/edge-certificates/ech/
+[ha-openwrt]: https://github.com/FaserF/ha-openwrt
 [create-remote-managed-tunnel]: https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/install-and-setup/tunnel-guide/#1-create-a-tunnel
 [license]: https://github.com/homeassistant-apps/app-cloudflared/blob/main/LICENSE.md

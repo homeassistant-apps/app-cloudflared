@@ -1,0 +1,12 @@
+#!/command/with-contenv bashio
+# shellcheck shell=bash
+# ==============================================================================
+# Home Assistant App: Cloudflared
+#
+# Runs the built-in Caddy proxy
+# ==============================================================================
+
+bashio::log.info "Starting Caddy..."
+# -n 0: keep checking until timeout-up, not just for the default 7 tries
+exec s6-notifyoncheck -d -n 0 -c /etc/s6-overlay/s6-rc.d/caddy/check_readiness.sh \
+    env XDG_DATA_HOME=/data caddy run --config /etc/caddy/Caddyfile

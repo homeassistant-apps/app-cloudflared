@@ -2,6 +2,8 @@ FROM ghcr.io/hassio-addons/base:22.0.0
 
 # Set S6 verbosity level
 ENV S6_VERBOSITY="1"
+# Enable Caddy service only if enabled in config
+ENV S6_STAGE2_HOOK="/etc/s6-overlay/s6-rc.d/caddy/condition_caddy.sh"
 
 # Setup base
 ARG BUILD_ARCH="amd64"
@@ -20,6 +22,9 @@ ARG CLOUDFLARED_SHA256_AARCH64="4dcab96c353485a9b7f3919c2762f2875560553469460c82
 # Install yq and cloudflared before copying the runtime scripts, so editing
 # a script does not invalidate the dependency layer
 RUN --mount=type=bind,source=build.sh,target=/build.sh ["/build.sh"]
+
+# Caddy for the built-in proxy
+COPY --from=caddy:2.11.9 /usr/bin/caddy /usr/bin/caddy
 
 # Copy root filesystem
 COPY rootfs /

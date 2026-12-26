@@ -194,3 +194,9 @@ jobs:
             -v "$PWD:/work:ro" -w /work \
             local/cloudflared:test \
             ./cloudflared/tests/test_startup_logging.sh
+      - name: Test the built-in proxy
+        run: |
+          docker run --rm --entrypoint bash \
+            -v "$PWD:/work:ro" -w /work \
+            local/cloudflared:test \
+            ./cloudflared/tests/test_caddy_proxy.sh
