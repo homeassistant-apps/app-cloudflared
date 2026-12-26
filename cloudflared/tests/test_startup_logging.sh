@@ -16,7 +16,8 @@ fi
 TEST_DIR="$(mktemp -d)"
 CACHE_DIR="${TEST_DIR}/cache"
 mkdir "${CACHE_DIR}"
-trap 'rm -f -- "${TEST_DIR}/startup.log" "${TEST_DIR}/tunnel.json" "${CACHE_DIR}"/addons.self.*.cache /tmp/config.json; rmdir -- "${CACHE_DIR}" "${TEST_DIR}"' EXIT
+trap 'rm -f -- "${TEST_DIR}/startup.log" "${TEST_DIR}/tunnel.json" "${TEST_DIR}/tunnel_token" "${CACHE_DIR}"/addons.self.*.cache /tmp/config.json; rmdir -- "${CACHE_DIR}" "${TEST_DIR}"' EXIT
+CLOUDFLARED_TUNNEL_TOKEN_FILE="${TEST_DIR}/tunnel_token"
 
 # shellcheck source=./test-helpers.sh
 source "${SCRIPT_DIR}/test-helpers.sh"
@@ -55,8 +56,8 @@ getent() { :; }
 checkConnectivity() { :; }
 
 for level in info debug trace; do
-    for mode in remote remote-secret empty-secret local failed-read; do
-        rm -f -- "${CACHE_DIR}"/addons.self.*.cache "${TEST_DIR}/tunnel.json"
+    for mode in remote remote-secret empty-secret remote-file empty-file local failed-read; do
+        rm -f -- "${CACHE_DIR}"/addons.self.*.cache "${TEST_DIR}/tunnel.json" "${CLOUDFLARED_TUNNEL_TOKEN_FILE}"
 
         # Do not put the subshell in an if: that disables errexit inside it.
         set +e
@@ -94,6 +95,17 @@ for level in info debug trace; do
                     main_status=0
                     ( main ) || main_status=$?
                     [[ "${main_status}" -ne 0 ]] || fail "Empty secret unexpectedly started"
+                elif [[ "${mode}" == "remote-file" ]]; then
+                    TEST_STORED_OPTIONS='{}'
+                    printf 'SYNTHETIC_TUNNEL_TOKEN\n' >"${CLOUDFLARED_TUNNEL_TOKEN_FILE}"
+                    ( main )
+                    expected_args+=(run "--token-file=${CLOUDFLARED_TUNNEL_TOKEN_FILE}")
+                elif [[ "${mode}" == "empty-file" ]]; then
+                    TEST_STORED_OPTIONS='{}'
+                    : >"${CLOUDFLARED_TUNNEL_TOKEN_FILE}"
+                    main_status=0
+                    ( main ) || main_status=$?
+                    [[ "${main_status}" -ne 0 ]] || fail "Empty token file unexpectedly started"
                 else
                     TEST_STORED_OPTIONS='{}'
                     TEST_APP_CONFIG=$(jq -c '. + {
@@ -127,11 +139,11 @@ for level in info debug trace; do
                 # Called by the sourced startup script.
                 # shellcheck disable=SC2329
                 exec() { TEST_COMMAND_ARGS=("$@"); }
-                if [[ "${mode}" != "empty-secret" ]]; then
+                if [[ "${mode}" != empty-* ]]; then
                     source "${ROOT_DIR}/rootfs/run.sh"
                     assert_eq "${expected_args[*]@Q}" "${TEST_COMMAND_ARGS[*]@Q}" "launch arguments"
-                    if [[ "${mode}" == "local" ]]; then
-                        [[ -z "${TUNNEL_TOKEN:-}" ]] || fail "Local tunnel unexpectedly set TUNNEL_TOKEN"
+                    if [[ "${mode}" == "local" || "${mode}" == "remote-file" ]]; then
+                        [[ -z "${TUNNEL_TOKEN:-}" ]] || fail "${mode} unexpectedly set TUNNEL_TOKEN"
                     else
                         [[ "${TUNNEL_TOKEN:-}" == "SYNTHETIC_TUNNEL_TOKEN" ]] || fail "Remote token was not passed through TUNNEL_TOKEN"
                     fi
@@ -157,9 +169,16 @@ for level in info debug trace; do
         elif [[ "${mode}" == "empty-secret" ]]; then
             grep -q 'secret referenced by tunnel_token is empty' "${TEST_DIR}/startup.log" ||
                 fail "Empty secret error message was hidden"
+        elif [[ "${mode}" == "empty-file" ]]; then
+            grep -q 'tunnel_token is empty' "${TEST_DIR}/startup.log" ||
+                fail "Empty token file error message was hidden"
         else
             grep -q 'Connecting Cloudflare Tunnel' "${TEST_DIR}/startup.log" ||
                 fail "Startup status message was hidden"
+        fi
+        if [[ "${mode}" == "remote-file" ]]; then
+            grep -q 'Using the tunnel token from' "${TEST_DIR}/startup.log" ||
+                fail "Token file status message was hidden"
         fi
         if [[ "${level}" == "trace" ]]; then
             grep -q 'Startup trace remains enabled.' "${TEST_DIR}/startup.log" ||

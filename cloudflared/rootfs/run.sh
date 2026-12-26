@@ -10,6 +10,9 @@ source "$(dirname "${BASH_SOURCE[0]}")/usr/lib/cloudflared-config.sh"
 declare certificate="/data/cert.pem"
 declare -a options run_parameters
 
+# cloudflared prefers these over the configuration chosen below
+unset TUNNEL_TOKEN TUNNEL_TOKEN_FILE
+
 # Set common cloudflared tunnel options
 options+=(--no-autoupdate)
 options+=(--metrics="0.0.0.0:36500")
@@ -28,18 +31,26 @@ for run_parameter in "${run_parameters[@]}"; do
 done
 
 # Check if we run local or remote managed tunnel and set related options
-if withSafeConfig bashio::config.has_value 'tunnel_token'; then
-    bashio::log.trace "bashio::config.has_value 'tunnel_token'"
-    TUNNEL_TOKEN=$(withSafeConfig bashio::config 'tunnel_token')
-    export TUNNEL_TOKEN
-    options+=(run)
-else
-    # The config written by the prepare service names the tunnel by its ID
-    bashio::log.debug "using ${CLOUDFLARED_CONFIG_FILE} config file"
-    options+=(--origincert="${certificate}")
-    options+=(--config="${CLOUDFLARED_CONFIG_FILE}")
-    options+=(run)
-fi
+case "$(getTunnelTokenSource)" in
+    option)
+        bashio::log.trace "Using tunnel_token option."
+        TUNNEL_TOKEN=$(withSafeConfig bashio::config 'tunnel_token')
+        export TUNNEL_TOKEN
+        options+=(run)
+        ;;
+    file)
+        # cloudflared reads the token itself, so it stays out of the environment
+        bashio::log.trace "Using tunnel token file."
+        options+=(run --token-file="${CLOUDFLARED_TUNNEL_TOKEN_FILE}")
+        ;;
+    *)
+        # The config written by the prepare service names the tunnel by its ID
+        bashio::log.debug "using ${CLOUDFLARED_CONFIG_FILE} config file"
+        options+=(--origincert="${certificate}")
+        options+=(--config="${CLOUDFLARED_CONFIG_FILE}")
+        options+=(run)
+        ;;
+esac
 
 bashio::log.info "Connecting Cloudflare Tunnel..."
 bashio::log.debug "Starting cloudflared tunnel."
