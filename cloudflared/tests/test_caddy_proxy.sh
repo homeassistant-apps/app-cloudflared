@@ -121,7 +121,8 @@ headers_seen() {
 caddy_enabled() {
     local marker=/etc/s6-overlay/user-bundles.d/user/contents.d/caddy
     rm -f "${marker}"
-    (source "${ROOT_DIR}/rootfs/etc/s6-overlay/s6-rc.d/caddy/condition_caddy.sh")
+    # A new process, as s6 runs it, so it cannot borrow functions from this shell
+    (export -f curl && export TEST_OPTIONS CACHE_DIR && bashio "${ROOT_DIR}/rootfs/etc/s6-overlay/s6-rc.d/caddy/condition_caddy.sh")
     [[ -e "${marker}" ]] && echo yes || echo no
 }
 
@@ -244,6 +245,12 @@ check_proxy_off() {
     TEST_OPTIONS='{"tunnel_token":"t","use_builtin_proxy":true}'
     rm -rf -- "${CACHE_DIR:?}"/*
     assert_eq no "$(caddy_enabled)" "Caddy service enabled with a tunnel token"
+
+    TEST_OPTIONS='{"use_builtin_proxy":true}'
+    rm -rf -- "${CACHE_DIR:?}"/*
+    echo t >/tmp/tunnel_token
+    assert_eq no "$(CLOUDFLARED_TUNNEL_TOKEN_FILE=/tmp/tunnel_token caddy_enabled)" \
+        "Caddy service enabled with a tunnel token file"
 
     prepare '{"external_hostname":"ha.example.com","additional_hosts":[
         {"hostname":"internal.example.com","service":"http://nas","internalOnly":true}]}'

@@ -363,8 +363,8 @@ URLs work at home and away. The tunnel goes through the same proxy.
 use_builtin_proxy: true
 ```
 
-**Note**: _This option is disabled by default, and it is ignored when
-`tunnel_token` is set._
+**Note**: _This option is disabled by default, and it is ignored when a
+[tunnel token](#option-tunnel_token) is set._
 
 Only HTTP and HTTPS services are proxied. Services such as `ssh://` or `tcp://`,
 `catch_all_service` and the hosts of the Nginx Proxy Manager app are not served
