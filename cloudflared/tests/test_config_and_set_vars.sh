@@ -12,6 +12,8 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 source "${SCRIPT_DIR}/test-helpers.sh"
 # shellcheck source=./bashio-mocks.sh
 source "${ROOT_DIR}/tests/bashio-mocks.sh"
+# Cases that need a tunnel token file point this to their own directory.
+CLOUDFLARED_TUNNEL_TOKEN_FILE="/nonexistent/cloudflared-tests/tunnel_token"
 # shellcheck source=../rootfs/etc/s6-overlay/s6-rc.d/prepare/run.sh
 source "${ROOT_DIR}/rootfs/etc/s6-overlay/s6-rc.d/prepare/run.sh"
 
@@ -88,7 +90,7 @@ check_remote_ignored_routing_options() {
     bashio::log.warning() { warnings+="$*"; }
     logIgnoredRoutingOptions
     assert_eq \
-        "Ignoring local routing options because tunnel_token is set: external_hostname additional_hosts catch_all_service. Configure these routes in Cloudflare." \
+        "Ignoring local routing options because a tunnel token is set: external_hostname additional_hosts catch_all_service. Configure these routes in Cloudflare." \
         "${warnings}" "remote routing warning"
 }
 
@@ -266,6 +268,87 @@ check_tunnel_token_storage_read_failure() {
         { printf 'FAIL: storage read failure was not reported\n' >&2; return 1; }
 }
 
+# Creates CLOUDFLARED_TUNNEL_TOKEN_FILE in a new case directory.
+#
+# Arguments:
+#   $1 absent, valid, padded, empty, blank, command, two-lines, directory,
+#      broken-symlink, extension or backup
+setup_tunnel_token_file() {
+    make_case_dir
+    CLOUDFLARED_TUNNEL_TOKEN_FILE="${CASE_DIR}/tunnel_token"
+    local file="${CLOUDFLARED_TUNNEL_TOKEN_FILE}"
+    case "$1" in
+        absent) ;;
+        valid) printf 'SYNTHETIC_TUNNEL_TOKEN' >"${file}" ;;
+        padded) printf '\n  SYNTHETIC_TUNNEL_TOKEN \r\n\n' >"${file}" ;;
+        empty) : >"${file}" ;;
+        blank) printf ' \n\t\n' >"${file}" ;;
+        command) printf 'cloudflared service install SYNTHETIC_TUNNEL_TOKEN\n' >"${file}" ;;
+        two-lines) printf 'SYNTHETIC_TUNNEL_TOKEN\nSYNTHETIC_TUNNEL_TOKEN\n' >"${file}" ;;
+        directory) mkdir "${file}" ;;
+        broken-symlink) ln -s "${CASE_DIR}/missing" "${file}" ;;
+        extension) printf 'SYNTHETIC_TUNNEL_TOKEN' >"${file}.txt" ;;
+        backup) printf 'SYNTHETIC_TUNNEL_TOKEN' >"${file}.bak" ;;
+        *) fail "Unknown token file setup $1" ;;
+    esac
+}
+
+# The log mocks are called indirectly by checkTunnelTokenStorage.
+#
+# Arguments:
+#   $1 Token file setup, see setup_tunnel_token_file
+#   $2 Expected exit status
+#   $3 Expected message, or empty for no output
+# shellcheck disable=SC2329
+check_tunnel_token_file() {
+    local expected_status="$2" expected_message="$3"
+    local output status=0
+    setup_tunnel_token_file "$1"
+    TEST_STORED_OPTIONS='{}'
+    unset 'TEST_CONFIG[tunnel_token]'
+    bashio::log.info() { printf '%s\n' "$*"; }
+    bashio::log.warning() { printf '%s\n' "$*"; }
+    output=$(checkTunnelTokenStorage 2>&1) || status=$?
+    assert_eq "${expected_status}" "${status}" "token file check status"
+    if [[ -z "${expected_message}" ]]; then
+        assert_eq "" "${output}" "token file check output"
+    elif [[ "${output}" != *"${expected_message}"* ]]; then
+        fail "expected message '${expected_message}', got '${output}'"
+    fi
+    [[ "${output}" != *SYNTHETIC_* ]] || fail "token file check exposed the token"
+}
+
+# An option keeps working when a token file exists, even an unusable one.
+#
+# Arguments:
+#   $1 Stored tunnel_token option
+# shellcheck disable=SC2329
+check_tunnel_token_option_overrides_file() {
+    local output status=0
+    setup_tunnel_token_file empty
+    TEST_STORED_OPTIONS=$(jq -cn --arg token "$1" '{tunnel_token: $token}')
+    TEST_CONFIG[tunnel_token]="SYNTHETIC_OPTION_TOKEN"
+    bashio::log.info() { printf '%s\n' "$*"; }
+    bashio::log.notice() { printf '%s\n' "$*"; }
+    bashio::log.warning() { printf '%s\n' "$*"; }
+    output=$(checkTunnelTokenStorage 2>&1) || status=$?
+    assert_eq 0 "${status}" "option with token file status"
+    [[ "${output}" == *"Ignoring ${CLOUDFLARED_TUNNEL_TOKEN_FILE} because the tunnel_token option is set."* ]] ||
+        fail "ignored token file was not reported: '${output}'"
+    [[ "${output}" != *SYNTHETIC_* ]] || fail "storage check exposed the token"
+    assert_eq option "$(getTunnelTokenSource)" "token source"
+}
+
+# Arguments:
+#   $1 tunnel_token option value, or empty
+#   $2 Token file setup, see setup_tunnel_token_file
+#   $3 Expected source: option, file or empty for a locally managed tunnel
+check_tunnel_token_source() {
+    setup_tunnel_token_file "$2"
+    TEST_CONFIG[tunnel_token]="$1"
+    assert_eq "$3" "$(getTunnelTokenSource)" "token source"
+}
+
 # Mocks in this case are called indirectly by runWithRetry.
 # shellcheck disable=SC2329
 check_retry_exhaustion() {
@@ -351,6 +434,24 @@ run_test "secret tunnel token accepted" check_tunnel_token_storage "!secret clou
 run_test "empty tunnel secret rejected" check_tunnel_token_storage "!secret cloudflared_tunnel_token" "" 1 "secret referenced by tunnel_token is empty"
 run_test "malformed tunnel secret reference rejected" check_tunnel_token_storage "!secretfoo" "!secretfoo" 1 "not a secret reference"
 run_test "tunnel token storage read failure" check_tunnel_token_storage_read_failure
+run_test "no tunnel token file" check_tunnel_token_file absent 0 ""
+run_test "tunnel token file accepted" check_tunnel_token_file valid 0 "Using the tunnel token from"
+run_test "tunnel token file whitespace trimmed" check_tunnel_token_file padded 0 "Using the tunnel token from"
+run_test "empty tunnel token file rejected" check_tunnel_token_file empty 1 "tunnel_token is empty"
+run_test "blank tunnel token file rejected" check_tunnel_token_file blank 1 "tunnel_token is empty"
+run_test "pasted install command rejected" check_tunnel_token_file command 1 "must contain only the tunnel token"
+run_test "multi-line tunnel token file rejected" check_tunnel_token_file two-lines 1 "must contain only the tunnel token"
+run_test "tunnel token directory rejected" check_tunnel_token_file directory 1 "is not a readable file"
+run_test "broken tunnel token symlink rejected" check_tunnel_token_file broken-symlink 1 "is not a readable file"
+run_test "tunnel token file extension rejected" check_tunnel_token_file extension 1 "Rename the file to tunnel_token, without the .txt extension"
+run_test "tunnel token backup file ignored" check_tunnel_token_file backup 0 ""
+run_test "plain-text option overrides token file" check_tunnel_token_option_overrides_file "SYNTHETIC_OPTION_TOKEN"
+run_test "secret option overrides token file" check_tunnel_token_option_overrides_file "!secret cloudflared_tunnel_token"
+run_test "token source without token" check_tunnel_token_source "" absent ""
+run_test "token source from option" check_tunnel_token_source "SYNTHETIC_TUNNEL_TOKEN" absent option
+run_test "token source from file" check_tunnel_token_source "" valid file
+run_test "token source prefers option" check_tunnel_token_source "SYNTHETIC_TUNNEL_TOKEN" valid option
+run_test "token source keeps broken symlink" check_tunnel_token_source "" broken-symlink file
 run_test "retry exhaustion skips final backoff" check_retry_exhaustion
 run_test "retry succeeds after transient failures" check_retry_transient_failure
 run_test "v1 HTTP storage" check_config config-basic.yaml http-v1.json http://homeassistant:80

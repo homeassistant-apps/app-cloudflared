@@ -45,7 +45,9 @@ configuration:
       bord Cloudflare. Le routage est alors géré dans Cloudflare et les options
       de routage sont ignorées. La cryptographie post-quantique, les paramètres
       d'exécution et le niveau de journalisation restent appliqués. Il est
-      recommandé de stocker le jeton dans les secrets Home Assistant et d'y
-      faire référence avec `!secret cloudflared_tunnel_token`.
+      recommandé de laisser ce champ vide et d'enregistrer plutôt le jeton dans
+      le fichier `tunnel_token` du dossier de configuration de cette app. Vous
+      pouvez aussi faire référence à un secret Home Assistant avec
+      `!secret cloudflared_tunnel_token`.
 network:
   36500/tcp: Interface web des métriques (36500/tcp)

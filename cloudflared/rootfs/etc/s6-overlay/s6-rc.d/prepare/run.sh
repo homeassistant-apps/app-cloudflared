@@ -243,7 +243,7 @@ validateConfigAndSetVars() {
             withSafeConfig bashio::config.is_empty 'catch_all_service' &&
             withSafeConfig bashio::config.is_empty 'nginx_proxy_manager'
     then
-        bashio::exit.nok "Cannot run without tunnel_token, external_hostname, additional_hosts, catch_all_service or nginx_proxy_manager. Please set at least one of these app options."
+        bashio::exit.nok "Cannot run without a tunnel token (tunnel_token option or ${CLOUDFLARED_TUNNEL_TOKEN_FILE} file), external_hostname, additional_hosts, catch_all_service or nginx_proxy_manager. Please set at least one of these."
     fi
 
     # Set and validate 'external_hostname'
@@ -517,7 +517,7 @@ logIgnoredRoutingOptions() {
     done
 
     if ((${#ignored_options[@]} > 0)); then
-        bashio::log.warning "Ignoring local routing options because tunnel_token is set: ${ignored_options[*]}. Configure these routes in Cloudflare."
+        bashio::log.warning "Ignoring local routing options because a tunnel token is set: ${ignored_options[*]}. Configure these routes in Cloudflare."
     fi
 }
 
@@ -665,6 +665,46 @@ setCloudflaredLogLevel() {
 }
 
 # ------------------------------------------------------------------------------
+# Check the optional tunnel token file. A file that exists but cannot be used
+# stops the app instead of falling back to a locally managed tunnel, which could
+# move the DNS records of the remote tunnel.
+# ------------------------------------------------------------------------------
+checkTunnelTokenFile() {
+    bashio::log.trace "${FUNCNAME[0]}"
+
+    local docs_url="https://github.com/homeassistant-apps/app-cloudflared/blob/main/cloudflared/DOCS.md#tunnel-token-file-recommended"
+    local token_file="${CLOUDFLARED_TUNNEL_TOKEN_FILE}"
+    local token
+
+    if [[ ! -e "${token_file}" && ! -L "${token_file}" ]]; then
+        # Windows Notepad adds .txt to the file name
+        if [[ -e "${token_file}.txt" ]]; then
+            bashio::exit.nok "Found ${token_file}.txt but no ${token_file}. Rename the file to ${token_file##*/}, without the .txt extension; see ${docs_url}"
+        fi
+        return 0
+    fi
+
+    if [[ ! -f "${token_file}" || ! -r "${token_file}" ]]; then
+        bashio::exit.nok "${token_file} exists but is not a readable file. Save the tunnel token in it, or delete it to use a locally managed tunnel; see ${docs_url}"
+    fi
+    if ! token=$(<"${token_file}"); then
+        bashio::exit.nok "Unable to read ${token_file}."
+    fi
+
+    # cloudflared ignores leading and trailing whitespace
+    token="${token#"${token%%[![:space:]]*}"}"
+    token="${token%"${token##*[![:space:]]}"}"
+    if [[ -z "${token}" ]]; then
+        bashio::exit.nok "${token_file} is empty. Save the tunnel token in it, or delete it to use a locally managed tunnel; see ${docs_url}"
+    fi
+    if [[ "${token}" == *[[:space:]]* ]]; then
+        bashio::exit.nok "${token_file} must contain only the tunnel token, without spaces or line breaks; see ${docs_url}"
+    fi
+
+    bashio::log.info "Using the tunnel token from ${token_file}."
+}
+
+# ------------------------------------------------------------------------------
 # Check how the remote tunnel token is stored
 # ------------------------------------------------------------------------------
 checkTunnelTokenStorage() {
@@ -688,6 +728,7 @@ checkTunnelTokenStorage() {
 
     case "${stored_token}" in
         "")
+            checkTunnelTokenFile
             return 0
             ;;
         "!secret "*)
@@ -700,9 +741,13 @@ checkTunnelTokenStorage() {
             bashio::exit.nok "tunnel_token starts with '!' but is not a secret reference. Use exactly '!secret <name>'; see ${docs_url}"
             ;;
         *)
-            bashio::log.notice "tunnel_token is stored in plain text in the app configuration. Consider moving it to Home Assistant secrets; see ${docs_url}"
+            bashio::log.notice "tunnel_token is stored in plain text in the app configuration. Consider moving it to the tunnel token file ${CLOUDFLARED_TUNNEL_TOKEN_FILE}; see ${docs_url}"
             ;;
     esac
+
+    if [[ -e "${CLOUDFLARED_TUNNEL_TOKEN_FILE}" || -L "${CLOUDFLARED_TUNNEL_TOKEN_FILE}" ]]; then
+        bashio::log.warning "Ignoring ${CLOUDFLARED_TUNNEL_TOKEN_FILE} because the tunnel_token option is set. Remove tunnel_token from the app configuration to use the file."
+    fi
 }
 
 # ==============================================================================
@@ -714,19 +759,22 @@ main() {
     setCloudflaredLogLevel
     checkTunnelTokenStorage
 
+    local token_source
+    token_source=$(getTunnelTokenSource)
+
     # Run connectivity checks if debug mode activated
     if bashio::debug; then
         bashio::log.debug "Checking connectivity to Cloudflare"
         checkConnectivity
     fi
 
-    if withSafeConfig bashio::config.has_value 'tunnel_token' ||
+    if [[ -n "${token_source}" ]] ||
         withSafeConfig bashio::config.has_value 'external_hostname'; then
         checkHomeAssistantProxyConfig
     fi
 
     # Run service with tunnel token without creating config
-    if withSafeConfig bashio::config.has_value 'tunnel_token'; then
+    if [[ -n "${token_source}" ]]; then
         waitForDns
         bashio::log.info "Using Cloudflare Remote Management Tunnel"
         bashio::log.info "Routing options are ignored; post_quantum, run_parameters and log_level still apply."

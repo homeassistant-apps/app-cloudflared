@@ -20,6 +20,7 @@ TEST_DIR="$(mktemp -d)"
 trap 'rm -rf -- "${TEST_DIR}"' EXIT
 : >"${TEST_DIR}/--label=globbed"
 cd "${TEST_DIR}"
+CLOUDFLARED_TUNNEL_TOKEN_FILE="${TEST_DIR}/tunnel_token"
 
 # Records the command that run.sh would start instead of replacing the shell.
 exec() {
@@ -28,12 +29,14 @@ exec() {
 }
 
 # Arguments:
-#   $1 remote (tunnel_token set) or local
+#   $1 remote (tunnel_token option), file (token file), option-and-file or local
 #   $2 populated, empty or omitted run_parameters
 check_launch() {
     local mode="$1" list="$2"
     local -a parameters=() expected=(cloudflared tunnel --no-autoupdate --metrics=0.0.0.0:36500)
-    unset TUNNEL_TOKEN
+    # cloudflared would prefer these over the chosen configuration
+    export TUNNEL_TOKEN="STALE_TUNNEL_TOKEN" TUNNEL_TOKEN_FILE="/stale/tunnel_token"
+    rm -f -- "${CLOUDFLARED_TUNNEL_TOKEN_FILE}"
     case "${list}" in
         populated)
             parameters=(
@@ -53,20 +56,27 @@ check_launch() {
         omitted) TEST_APP_CONFIG='{}' ;;
     esac
 
-    if [[ "${mode}" == "remote" ]]; then
-        TEST_CONFIG[tunnel_token]="SYNTHETIC_TUNNEL_TOKEN"
-        expected+=(run)
-    else
-        expected+=(--origincert=/data/cert.pem --config=/tmp/config.json run)
+    case "${mode}" in
+        remote | option-and-file)
+            TEST_CONFIG[tunnel_token]="SYNTHETIC_TUNNEL_TOKEN"
+            expected+=(run)
+            ;;
+        file) expected+=(run "--token-file=${CLOUDFLARED_TUNNEL_TOKEN_FILE}") ;;
+        local) expected+=(--origincert=/data/cert.pem --config=/tmp/config.json run) ;;
+    esac
+    if [[ "${mode}" == *file ]]; then
+        printf 'SYNTHETIC_FILE_TOKEN' >"${CLOUDFLARED_TUNNEL_TOKEN_FILE}"
     fi
 
     source "${ROOT_DIR}/rootfs/run.sh"
     assert_eq "${expected[*]@Q}" "${COMMAND_ARGS[*]@Q}" "launch arguments"
-    if [[ "${mode}" == "remote" ]]; then
-        assert_eq "SYNTHETIC_TUNNEL_TOKEN" "${TUNNEL_TOKEN:-}" "remote token environment"
-    else
-        assert_eq "" "${TUNNEL_TOKEN:-}" "local token environment"
-    fi
+    case "${mode}" in
+        remote | option-and-file)
+            assert_eq "SYNTHETIC_TUNNEL_TOKEN" "${TUNNEL_TOKEN:-}" "remote token environment"
+            ;;
+        *) assert_eq "unset" "${TUNNEL_TOKEN-unset}" "${mode} token environment" ;;
+    esac
+    [[ ! -v TUNNEL_TOKEN_FILE ]] || fail "TUNNEL_TOKEN_FILE was passed to cloudflared"
 }
 
 check_prepare_log_level() {
@@ -113,7 +123,7 @@ check_invalid_run_parameters() {
         fail "${consumer} did not report ${failure}"
 }
 
-for mode in remote local; do
+for mode in remote file option-and-file local; do
     for list in populated empty omitted; do
         run_test "${mode} launch with ${list} run parameters" check_launch "${mode}" "${list}"
     done

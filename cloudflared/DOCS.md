@@ -65,8 +65,8 @@ Trust Dashboard and provide the token to the app.
    [described below](#http-server)
 1. Create a Cloudflare Tunnel in the Cloudflare Zero Trust dashboard following
    [this how-to][app-remote-tunnel]
-1. Set the `tunnel_token` app option to your [tunnel token][create-remote-managed-tunnel],
-   preferably using [Home Assistant secrets](#option-tunnel_token)
+1. Provide your [tunnel token][create-remote-managed-tunnel], preferably in
+   the [tunnel token file](#tunnel-token-file-recommended)
    (routing is managed in Cloudflare; [`post_quantum`](#option-post_quantum),
    [`run_parameters`](#option-run_parameters) and
    [`log_level`](#option-log_level) still apply)
@@ -116,14 +116,72 @@ additional_hosts:
 
 ### Option: `tunnel_token`
 
-Use this option to connect to a remotely managed Cloudflare Tunnel. When set,
-routing is configured in Cloudflare; local routing options are ignored.
-Post-quantum cryptography, run parameters and the log level still apply.
+Use a tunnel token to connect to a remotely managed Cloudflare Tunnel. When a
+token is set, routing is configured in Cloudflare; local routing options are
+ignored. Post-quantum cryptography, run parameters and the log level still
+apply.
 
-The app recommends storing the token in Home Assistant's top-level
-`secrets.yaml` instead of directly in the app configuration. The current config
-directory is `/homeassistant`; `/config` remains available as a compatibility
-path:
+The app looks for the token in this order:
+
+1. The `tunnel_token` option in the app configuration, either as plain text or
+   as a [Home Assistant secret](#home-assistant-secrets) reference.
+1. The [tunnel token file](#tunnel-token-file-recommended) `tunnel_token` in
+   the app's own configuration folder.
+
+If neither is set, the app sets up a
+[locally managed tunnel](#local-tunnel-app-setup-recommended). Existing
+configurations keep working unchanged.
+
+#### Tunnel token file (recommended)
+
+The token file keeps the token out of the app configuration. The token is not
+shown in the app's configuration page or returned by the Supervisor API, and it
+is not stored in Home Assistant's `secrets.yaml`, which Home Assistant and
+other apps can read. cloudflared reads the file itself, so the token is also
+not in its environment variables or command-line arguments.
+
+1. Open the app's own configuration folder. It is the folder whose name ends
+   in `_cloudflared` inside `app_configs` (formerly `addon_configs`), for
+   example in the `app_configs` share of the Samba share app or in
+   `/app_configs` in the Terminal & SSH app. Inside the app, this folder is
+   `/config`. Home Assistant creates it when the app starts, so start the app
+   once if the folder does not exist yet.
+1. Create a file named `tunnel_token`, without a file extension, and paste only
+   the token into it. Leading and trailing spaces and line breaks are ignored.
+1. If the `tunnel_token` option is set, remove it from the app configuration
+   and save. The option takes precedence over the file.
+1. Restart the app. The startup log should say
+   `Using the tunnel token from /config/tunnel_token.`
+
+To migrate from the `tunnel_token` option, copy the token from the app
+configuration, from `secrets.yaml` or again from the Cloudflare Zero Trust
+dashboard, follow the steps above and then delete the
+`cloudflared_tunnel_token` entry from `secrets.yaml` if you used one. Old
+backups still contain the token, so consider rotating it in the Cloudflare
+Zero Trust dashboard afterwards; then save the new token in the file.
+
+The app does not start if the file exists but cannot be used: if it is empty, a
+folder or a broken link, or if it contains more than the token, such as the
+whole `cloudflared service install` command. It also does not start if it finds
+`tunnel_token.txt` instead, as created by Windows Notepad. This prevents a
+silent fallback to a locally managed tunnel. To switch to a locally managed
+tunnel, delete the file. If the `tunnel_token` option is also set, the app uses
+the option and logs a warning that the file is ignored.
+
+With the token file, cloudflared logs `Cannot determine default configuration
+path` at startup. This is expected, because the app does not use a cloudflared
+configuration file for remotely managed tunnels.
+
+The token file is not encrypted. It is included in the app's backups, and in
+full Home Assistant backups, so a restored backup keeps working. Apps that can
+access all app configuration folders, such as Samba share or Terminal & SSH,
+can read it. Never share its contents.
+
+#### Home Assistant secrets
+
+Alternatively, store the token in Home Assistant's top-level `secrets.yaml`
+and reference it from the `tunnel_token` option. The current config directory
+is `/homeassistant`; `/config` remains available as a compatibility path:
 
 1. Make sure Home Assistant Supervisor is version **2026.09.3 or newer**.
    Supervisor versions 2025.09.2 through 2026.09.2 could save a resolved
@@ -164,6 +222,11 @@ The `secrets.yaml` file is also included in full Home Assistant backups.
 
 When sharing configuration for support, a `!secret` reference is safe to
 share, but never include the referenced value from `secrets.yaml`.
+
+#### Plain text
+
+You can also paste the token directly into the `tunnel_token` option. The app
+then logs a notice recommending the tunnel token file.
 
 ### Option: `external_hostname`
 
@@ -327,9 +390,9 @@ the tunnel name or the app's internal hostname.
 
 **Note**: _These parameters are added to the by default present parameters
 "no-autoupdate" and "metrics". Additionally, for a locally managed
-tunnel "origincert" and "config" are added while the token is passed via the
-`TUNNEL_TOKEN` environment variable for remote managed tunnels. You cannot
-override these parameters with this option._
+tunnel "origincert" and "config" are added, while remote managed tunnels get
+their token through the `TUNNEL_TOKEN` environment variable or `--token-file`.
+You cannot override these parameters with this option._
 
 **Note**: _If you are using an option that requires a path, you can use /config
 as root. Inside this app, /config is the app's own configuration folder, not

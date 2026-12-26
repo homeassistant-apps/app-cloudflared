@@ -5,6 +5,22 @@
 # shellcheck disable=SC2034
 CLOUDFLARED_CONFIG_FILE="/tmp/config.json"
 
+# Optional file with the remote tunnel token in the app's own config folder
+# (the app_config mapping), used when the tunnel_token option is empty.
+CLOUDFLARED_TUNNEL_TOKEN_FILE="${CLOUDFLARED_TUNNEL_TOKEN_FILE:-/config/tunnel_token}"
+
+# Prints where the remote tunnel token comes from: "option", "file", or nothing
+# for a locally managed tunnel. The option wins, so existing setups are kept.
+# A broken symlink counts as a file, so the prepare service rejects it instead
+# of falling back to a locally managed tunnel.
+getTunnelTokenSource() {
+    if withSafeConfig bashio::config.has_value 'tunnel_token'; then
+        printf 'option'
+    elif [[ -e "${CLOUDFLARED_TUNNEL_TOKEN_FILE}" || -L "${CLOUDFLARED_TUNNEL_TOKEN_FILE}" ]]; then
+        printf 'file'
+    fi
+}
+
 # Bashio logs API responses at debug and config/helper arguments at trace.
 # Limit only the config read; the subshell preserves the caller's log level.
 withSafeConfig() (

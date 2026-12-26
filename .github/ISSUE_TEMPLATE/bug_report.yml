@@ -55,6 +55,8 @@ body:
         Please provide your whole app configuration as YAML. A `!secret` reference
         such as `!secret cloudflared_tunnel_token` is safe to share, but remove
         any plain-text `tunnel_token` and other information you do not want to share.
+        Never share the contents of the `tunnel_token` file in the app's
+        configuration folder.
       render: yaml
   - type: textarea
     attributes:
