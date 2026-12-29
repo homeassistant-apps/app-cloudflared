@@ -422,17 +422,19 @@ createCertificate() {
 }
 
 # ------------------------------------------------------------------------------
-# Helper: Prints the name of the tunnel with ID tunnel_uuid from Cloudflare
+# Helper: Prints the Cloudflare tunnel with ID tunnel_uuid as JSON, including a
+# deleted one. Fails if Cloudflare cannot be queried or does not list it.
 # ------------------------------------------------------------------------------
-getTunnelName() {
+getTunnel() {
     local tunnels
     tunnels=$(cloudflared --origincert="${data_path}/cert.pem" tunnel \
-        list --output="json" --id="${tunnel_uuid}") &&
-        jq -er '.[].name' <<<"${tunnels}"
+        list --output="json" --show-deleted --id="${tunnel_uuid}") &&
+        jq -ec '.[0] // empty' <<<"${tunnels}"
 }
 
 # ------------------------------------------------------------------------------
-# Check if the tunnel credentials exist and belong to the configured tunnel
+# Check if the tunnel credentials exist and belong to the configured tunnel.
+# Discards the credentials of a tunnel that was deleted in Cloudflare.
 # ------------------------------------------------------------------------------
 hasTunnel() {
     bashio::log.trace "${FUNCNAME[0]}"
@@ -452,13 +454,22 @@ hasTunnel() {
     # Get tunnel name from Cloudflare API by tunnel id with exponential retry logic
     bashio::log.info "Checking if existing tunnel matches name given in config"
 
-    local existing_tunnel_name
-    if existing_tunnel_name=$(runWithRetry "query Cloudflare API for tunnel name" getTunnelName); then
-        bashio::log.debug "Existing Cloudflare Tunnel name: $existing_tunnel_name"
-    else
+    local tunnel existing_tunnel_name
+    if ! tunnel=$(runWithRetry "query Cloudflare API for tunnel name" getTunnel); then
         bashio::log.error "Could not verify tunnel name due to a persistent network or API error."
         bashio::exit.nok
     fi
+
+    # cloudflared prints the zero time 0001-01-01T00:00:00Z if it is not deleted
+    if jq -e '(.deleted_at // "") | . != "" and (startswith("0001-") | not)' <<<"${tunnel}" >/dev/null; then
+        bashio::log.warning "Tunnel ${tunnel_uuid} was deleted in Cloudflare. Discarding its credentials to set up the tunnel '${tunnel_name}' again."
+        rm -f -- "${data_path}/tunnel.json" ||
+            bashio::exit.nok "Failed to remove the credentials of the deleted tunnel from ${data_path}/tunnel.json."
+        return "${__BASHIO_EXIT_NOK}"
+    fi
+
+    existing_tunnel_name=$(jq -r '.name' <<<"${tunnel}")
+    bashio::log.debug "Existing Cloudflare Tunnel name: $existing_tunnel_name"
 
     if [[ $tunnel_name != "$existing_tunnel_name" ]]; then
         bashio::log.error "Existing Cloudflare Tunnel name does not match app config."
