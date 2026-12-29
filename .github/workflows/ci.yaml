@@ -117,7 +117,7 @@ jobs:
       - name: ⤵️ Check out code from GitHub
         uses: actions/checkout@v7
       - name: 🚀 Run Prettier
-        uses: creyD/prettier_action@v4.6
+        uses: creyD/prettier_action@v4.7.0
         with:
           dry: true
           prettier_options: --check **/*.{json,js,md,yaml}
