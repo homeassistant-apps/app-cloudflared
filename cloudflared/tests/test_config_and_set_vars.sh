@@ -169,6 +169,35 @@ check_tunnel_create_lost_response() {
     assert_eq created-id "${tunnel_uuid}" "tunnel ID"
 }
 
+# cloudflared and sleep are called indirectly by hasTunnel.
+# shellcheck disable=SC2329
+check_existing_tunnel() {
+    local deleted_at="$1" expected_status="$2"
+    make_case_dir
+    data_path="${CASE_DIR}"
+    tunnel_name="homeassistant"
+    printf '{"TunnelID":"old-id"}\n' >"${data_path}/tunnel.json"
+    # Without --show-deleted, Cloudflare omits deleted tunnels and cloudflared prints null.
+    cloudflared() {
+        [[ " $* " == *" list "* && " $* " == *" --id=old-id "* ]] || return 1
+        if [[ " $* " != *" --show-deleted "* && "${deleted_at}" != 0001-* ]]; then
+            printf 'null\n'
+            return 0
+        fi
+        printf '[{"id":"old-id","name":"homeassistant","deleted_at":"%s"}]\n' "${deleted_at}"
+    }
+    sleep() { fail "unexpected retry"; }
+
+    local status=0
+    hasTunnel || status=$?
+    assert_eq "${expected_status}" "${status}" "existing tunnel status"
+    if ((expected_status == 0)); then
+        [[ -e "${data_path}/tunnel.json" ]] || fail "credentials of the active tunnel were removed"
+    else
+        [[ ! -e "${data_path}/tunnel.json" ]] || fail "credentials of the deleted tunnel were kept"
+    fi
+}
+
 check_config() {
     local yaml_fixture="$1" storage_fixture="$2" expected_url="$3"
     make_case_dir
@@ -483,6 +512,8 @@ run_test "list ignored remote routing options" check_remote_ignored_routing_opti
 run_test "report Cloudflare login failures" check_certificate_login_failures
 run_test "recover existing tunnel credentials" check_tunnel_credentials_recovery
 run_test "tunnel created despite failed create" check_tunnel_create_lost_response
+run_test "existing tunnel kept" check_existing_tunnel 0001-01-01T00:00:00Z 0
+run_test "deleted tunnel credentials discarded" check_existing_tunnel 2026-12-28T10:00:00Z 1
 run_test "valid YAML proxy settings" check_proxy_config \
     $'http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 172.30.33.0/24\n    - fd0c:ac1e:2100::/48' '' ''
 run_test "missing YAML proxy settings" check_proxy_config \
