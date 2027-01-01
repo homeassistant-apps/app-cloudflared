@@ -72,7 +72,7 @@ This project is licensed under the [MIT License][license].
 [issue]: https://github.com/homeassistant-apps/app-cloudflared/issues
 [license]: LICENSE.md
 [license-shield]: https://img.shields.io/github/license/homeassistant-apps/app-cloudflared
-[maintenance-shield]: https://img.shields.io/maintenance/yes/2026.svg
+[maintenance-shield]: https://img.shields.io/maintenance/yes/2027.svg
 [project-stage-shield]: https://img.shields.io/badge/project%20stage-production%20ready-brightgreen.svg
 [releases-shield]: https://img.shields.io/github/v/release/homeassistant-apps/app-cloudflared?include_prereleases
 [releases]: https://github.com/homeassistant-apps/app-cloudflared/releases
