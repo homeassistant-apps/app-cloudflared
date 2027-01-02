@@ -164,7 +164,7 @@ for level in info debug trace; do
             fail "${mode} startup at ${level} exposed a sensitive marker"
         fi
         if [[ "${mode}" == "failed-read" ]]; then
-            grep -q 'Failed to get addon config from Supervisor API' "${TEST_DIR}/startup.log" ||
+            grep -Eq 'Failed to get (addon|app) config from Supervisor API' "${TEST_DIR}/startup.log" ||
                 fail "Configuration-read error message was hidden"
         elif [[ "${mode}" == "empty-secret" ]]; then
             grep -q 'secret referenced by tunnel_token is empty' "${TEST_DIR}/startup.log" ||
