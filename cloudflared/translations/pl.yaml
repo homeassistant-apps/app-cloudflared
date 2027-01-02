@@ -39,6 +39,13 @@ configuration:
     description: >-
       Ustawia usługę catch-all na dodatek "Nginx-Proxy-Manager Community
       App"
+  use_builtin_proxy:
+    name: Użyj wbudowanego proxy Caddy
+    description: >-
+      Połączenie z Home Assistant i dodatkowymi hostami będzie realizowane
+      przez wbudowane proxy Caddy. Umożliwia to jednolity dostęp do Home
+      Assistant i dodatkowych hostów nawet w sieci lokalnej. Przeczytaj
+      dokumentację aby uzyskać więcej szczegółów.
   tunnel_token:
     name: Token Tunelu Cloudflare
     description: >-
@@ -51,3 +58,6 @@ configuration:
       `!secret cloudflared_tunnel_token`.
 network:
   36500/tcp: Metrics Web Interface (36500/tcp)
+  80/tcp: Interfejs HTTP wbudowanego proxy Caddy
+  443/tcp: Interfejs HTTPS wbudowanego proxy Caddy
+  443/udp: Interfejs HTTP/3 QUIC wbudowanego proxy Caddy

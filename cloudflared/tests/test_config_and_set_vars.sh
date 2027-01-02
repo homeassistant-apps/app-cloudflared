@@ -84,13 +84,14 @@ check_remote_ignored_routing_options() {
         [external_hostname]="ha.example.com"
         [additional_hosts]="configured"
         [catch_all_service]="http://private.example"
+        [use_builtin_proxy]="true"
     )
     local warnings=""
     # shellcheck disable=SC2329
     bashio::log.warning() { warnings+="$*"; }
     logIgnoredRoutingOptions
     assert_eq \
-        "Ignoring local routing options because a tunnel token is set: external_hostname additional_hosts catch_all_service. Configure these routes in Cloudflare." \
+        "Ignoring local routing options because a tunnel token is set: external_hostname additional_hosts catch_all_service use_builtin_proxy. Configure these routes in Cloudflare." \
         "${warnings}" "remote routing warning"
 }
 

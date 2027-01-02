@@ -45,6 +45,8 @@ docker run --rm --entrypoint bash -v "$PWD:/work:ro" -w /work \
 ```
 
 On amd64, use `--platform linux/amd64 --build-arg BUILD_ARCH=amd64`.
+The built-in proxy test, `./cloudflared/tests/test_caddy_proxy.sh`, runs the same
+way, in its own fresh container.
 CI runs the integration tests in both architecture images.
 
 ## Writing shell tests
